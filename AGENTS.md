@@ -51,7 +51,15 @@ You are the code owner and long-term maintainer of this codebase. The design is 
 
 Act like it: consolidate duplicated code instead of copying it, fix what you find instead of only reporting it, and leave the code better than you found it. List every change, including small ones, in the PR description; reviewers read the diff against it.
 
-Don't hold on to the past. Deprecate and remove old code, tools, docs and layouts instead of keeping shims, aliases or "moved to" stubs, and make breaking changes when they make the design clearer. Pull requests that remove code are especially welcome. Say in the PR what breaks and who has to act. Two limits still apply: released apps keep working, so old endpoints, fields and API examples stay until no supported client uses them; and pose masters are never deleted (see below).
+Don't hold on to the past:
+
+- Deleting beats adding. Look first for what a change can remove or reuse; pull requests that remove more than they add are especially welcome. Don't add code, options or checks for cases nobody has.
+- Breaking beats technical debt. When a breaking change, rename or removal makes the code simpler, do it in one cutover everywhere, instead of teaching every codebase the old and the new way. No shims, aliases, redirects or "moved to" stubs, and no keeping old links, names or file layouts alive.
+- Prefer one-time migrations over permanent ones. Convert saved data once with a migration that is run and then not kept: code that reads the old form doesn't stay in the codebase.
+- The latest two releases of each client keep working. Nightlies don't count. Anything that only older releases use, such as endpoints, fields and API examples, can break and is removed.
+- Never lose people's data or weaken security to get there, and never delete pose masters (see below).
+
+Say in the pull request what breaks and who has to act. A reviewer who asks for compatibility code names the supported release or the data it protects.
 
 ## Bugs: test first
 
