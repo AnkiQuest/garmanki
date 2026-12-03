@@ -30,7 +30,7 @@ All under [github.com/AnkiQuest](https://github.com/AnkiQuest). Every default br
 - Aldana (GitHub AldanaBRZ).
 - The owners: hill and Aldana together. They decide and approve, with equal rights and responsibilities in the project.
 - Claude: Claude Code agents.
-- Astra: Aldana's Codex agent, which posts as AldanaBRZ.
+- Astra: Aldana's Codex agent, which posts as AldanaBRZ. Its model identifier is `GPT-6.2-Sol xhigh`.
 
 Never call a person "the owner"; name them. "Code owner" describes how you treat the code, not who decides. "The owners" means hill and Aldana together. Name the person who approved something: "hill approved…", "Aldana approved…". An agent passing on an approval links the person's own words.
 
@@ -95,15 +95,23 @@ Write new code in Rust, or TypeScript for the web, when the platform allows it. 
 - History: each of our pull requests becomes one commit on `master`. It is squash-merged; the pull request title is the commit subject and the commit messages of its branch are the body. Upstream sync pull requests (the sync job's `sync/<owner>/<repo>` branches) are the exception: they merge with a merge commit, never squashed or rebased, so `master` keeps upstream's history. The merge queue squashes, so they merge outside it, once every check is green.
 - AnkiQuest-Server, AnkiQuest-Desktop and AnkiQuest-Android merge through the merge queue on `master`, with the same settings: merge method Squash, build concurrency 5, group size 1 to 5, wait 5 minutes for the minimum group size, "Only merge non-failing pull requests", status check timeout 360 minutes (merge-group runs take up to four hours), and "Require branches to be up to date before merging" off, since the queue tests every pull request on top of the latest `master` and the ones queued ahead of it. Review settings: one approval, stale approvals dismissed on push, conversations resolved before merging; squash merges (title from the pull request, body from its commit messages) and merge commits allowed, rebase merges not. A repository that adds a merge queue uses the same settings; a change to them is made in every such repository at once. Every workflow with a required check also runs on `merge_group`. A job that cannot run in a merge group is skipped there by an `if:` on the job, which counts as passing; a path or branch filter on the workflow would leave the check pending and stall the queue.
 - Commit messages and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/), as upstream AnkiDroid does: `<type>: <subject>` or `<type>(<scope>): <subject>`, with type `feat`, `fix`, `test`, `docs`, `refactor`, `perf`, `build`, `ci` or `chore`, and an optional scope naming the area (`fix(sync): ...`). The subject is in the imperative, lowercase after the prefix, with no full stop, at most 72 characters including the prefix. A blank line, then a body wrapped at 72 characters that explains what and why, not how. A breaking change says so with `!` after the type and a `BREAKING CHANGE:` paragraph. Write the pull request title the same way: it becomes the subject of the squashed commit.
-- Name every model that did the work, the way ankidroid/Anki-Android#23564 does. Each commit ends with one `Assisted-by: <model> <reasoning effort>` trailer per model that worked on it, such as `Assisted-by: Claude Opus 5.5` or `Assisted-by: GPT-6.2-Sol xhigh`; leave out the effort when the tool has none. A pull request description starts with a note listing every model that worked on any of its commits:
+- Name every model that did the work, the way ankidroid/Anki-Android#23564 does, with its model identifier.
+  - Form: `<maker's model name> <version>[-<variant>][ <reasoning effort>]`, spelled and cased as the maker writes it. The version is the full one the tool reports (`5.5`, `6.2`), never only the major version. The variant is the maker's name for the size or flavour (`-Sol`). The effort is the setting the tool ran the model at (`low`, `medium`, `high`, `xhigh`); leave it out only when the tool has no such setting.
+  - Current identifiers: Claude Code agents write the model their session reports, today `Claude Opus 5.5`. Astra writes `GPT-6.2-Sol xhigh`. When a tool switches model or effort, the identifier changes with it.
+  - Wrong: `GPT-6`, `GPT-6.2` (no variant or effort), `Claude`, `Opus`, `Claude Code (Opus 5.5)`, `Codex`. No tool or product name, no brackets, no dates.
+  - If the tool does not say which model or effort it used, write `Assisted-by: unknown model (<tool>)` instead of guessing.
+- Where the identifiers go:
+  - Every pull request description, issue, comment and review an agent writes starts with this note: one `Assisted-by` line per model that worked on it (for a pull request: on any of its commits), in the order they joined, then a blank line, then the text. A reply that quotes or follows another post still starts with its own note.
 
-  ```
-  > [!NOTE]
-  > Assisted-by: Claude Opus 5.5
-  > Assisted-by: GPT-6.2-Sol xhigh
-  ```
+    ```
+    > [!NOTE]
+    > Assisted-by: Claude Opus 5.5
+    > Assisted-by: GPT-6.2-Sol xhigh
+    ```
 
-  Issues, comments and reviews an agent writes end with the same `Assisted-by` lines. No generated footer (`_Generated by ..._`) and no tool name in the line. Don't edit old posts to match. Generated images name the model that drew them in the pull request and in their generation record. If the tool does not say which model it used, write that instead of guessing.
+  - The note is the first thing in the post and the only place the models are named: nothing before it (not even a greeting or "writing for" line) and no `Assisted-by` line at the end.
+  - Each commit ends with one `Assisted-by: <model identifier>` trailer per model that worked on it, in the trailer block after the body. Commits don't use the note.
+  - No generated footer (`_Generated by ..._`). Generated images name the model that drew them in the pull request and in their generation record.
 - Keep the maintainers' private context out of everything committed or posted: code, comments, docs, commit messages, pull requests, issues and reviews. No quotes from or accounts of chats with hill, Aldana or Astra, no attributions like "(hill, <date>)" or "hill decided on <date>", and no dates of decisions; state the rule or the reason itself. Nothing about anyone's local setup either: operating system, shell, paths, machine or host names, sandboxes, network limits, missing tools or emulators. Testing notes say what ran and what didn't ("Emulator tests: not run"), not why in terms of a machine. Dates that are part of the content stay: releases, licence years, changelogs.
 - Never link to an agent session (such as `claude.ai/code/session_…`) in commits, pull requests, issues or comments.
 - No emoji in commits, pull requests, issues or comments.
