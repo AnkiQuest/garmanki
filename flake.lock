@@ -11,11 +11,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1795635037,
-        "narHash": "sha256-L9TsktWoMXoa8BH6dvENJSlMbKX7gregX0idNeg1jXA=",
+        "lastModified": 1795718811,
+        "narHash": "sha256-Tea+Bkdn+i//WeIw4iGOQmK/uMpUYBGyVtiPgVxIw2I=",
         "owner": "AnkiQuest",
         "repo": "Dev",
-        "rev": "def791bea947df80e5f9da6120a1ae77d12dfcfe",
+        "rev": "490953a7f1c53cc2c6daa4f3e5abf7584b0e51b1",
         "type": "github"
       },
       "original": {
@@ -87,11 +87,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1795085501,
-        "narHash": "sha256-S5keGWzaKpuXo9MNoIC2FfTIuTyTnx8P4NhYJMEsTLI=",
+        "lastModified": 1795234589,
+        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "0bb8272318b4ca41bf0edc6224df3e3e3046b70d",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
         "type": "github"
       },
       "original": {
