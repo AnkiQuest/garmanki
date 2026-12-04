@@ -219,6 +219,13 @@ Style for commit messages, pull request descriptions, issues and comments:
 - Put warnings first: what breaks and who has to act comes before the details.
 - Credit and link the source of an idea, a fix or a port: the issue, the upstream commit, the person.
 
+Reviews and comments on pull requests and issues are read by people first, and their attention is scarce:
+
+- The visible part is what a person needs to act: the verdict, what breaks, what they must do, and open questions. Aim for five lines or fewer; never more than a screen.
+- Everything else goes below it in a collapsed `<details><summary>Details</summary>` block: test runs, commit-by-commit notes, file lists, logs, evidence, and context for other agents. GitHub renders it closed.
+- Don't repeat what the diff, the pull request description or an earlier comment already says. Link it instead.
+- One comment per round. Edit your own latest comment for a small correction rather than adding another.
+
 Mannered prose substitutes metaphor and flourish for direct statement. Instead of "a parameter worth varying," the mannered writer produces "a dial worth turning." Instead of "this point still matters," they write "this point earns its keep." The phrases exist to display the writer, not to convey the idea, and readers can tell. That is why mannered prose irritates: it makes the reader work harder so the writer can perform. It is also imprecise. Metaphors drag in connotations the writer did not choose and cannot control. The fix is to say what you mean. When a literal phrase is available, use it.
 
 ## This repository
