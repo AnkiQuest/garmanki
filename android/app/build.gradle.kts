@@ -63,7 +63,7 @@ android {
     }
 
     // AnkiQuest: -PabiSplits=true builds one APK per ABI and a universal one,
-    // as AnkiQuest-Dev's android-release workflow publishes them.
+    // as AnkiQuest/Dev's android-release workflow publishes them.
     splits {
         abi {
             isEnable = providers.gradleProperty("abiSplits").orNull == "true"

@@ -2,9 +2,9 @@
 # Builds debug APKs on every push to master, one per ABI and a universal one,
 # and publishes them as the "nightly" pre-release, replacing the previous one.
 # The newest builds are always at
-#   https://github.com/AnkiQuest/AnkiQuest-GarmAnki/releases/download/nightly/AnkiQuest-GarmAnki-nightly-<abi>.apk
+#   https://github.com/AnkiQuest/garmanki/releases/download/nightly/AnkiQuest-GarmAnki-nightly-<abi>.apk
 # for arm64-v8a, armeabi-v7a, x86_64, x86 and universal.
-# The job is AnkiQuest-Dev's shared android-release workflow.
+# The job is AnkiQuest/Dev's shared android-release workflow.
 name: Nightly
 
 # A docs-only push changes no APK and builds nothing.
@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   nightly:
-    uses: AnkiQuest/AnkiQuest-Dev/.github/workflows/android-release.yml@master
+    uses: AnkiQuest/Dev/.github/workflows/android-release.yml@master
     permissions:
       contents: write # replaces the nightly release and its tag
     with:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Builds and tests the Android companion on every pull request and on master.
 # The watch app is not built: the Connect IQ SDK is not freely downloadable.
-# The jobs are AnkiQuest-Dev's shared android-ci workflow.
+# The jobs are AnkiQuest/Dev's shared android-ci workflow.
 name: ankiquest CI
 
 on:
@@ -33,11 +33,11 @@ jobs:
       code: ${{ steps.changed.outputs.code }}
     steps:
       - id: changed
-        uses: AnkiQuest/AnkiQuest-Dev/.github/actions/code-changed@master
+        uses: AnkiQuest/Dev/.github/actions/code-changed@master
 
   ci:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    uses: AnkiQuest/AnkiQuest-Dev/.github/workflows/android-ci.yml@master
+    uses: AnkiQuest/Dev/.github/workflows/android-ci.yml@master
     with:
       working-directory: android
