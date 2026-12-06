@@ -128,6 +128,7 @@ Write new code in Rust, or TypeScript for the web, when the platform allows it. 
 - Every commit is signed off by someone who didn't push it. The approving review covers the author's commits. When a reviewer pushes to the author's branch, the author reads the reviewer's commits and confirms them in a pull request comment, naming the last commit, before it merges; GitHub doesn't let the author approve their own pull request.
 - When your own work is under review, address every nitpick before merging.
 - Ask hill for advice on implementation details.
+- With nothing to say about a change, say nothing: approve it, or improve it yourself, without a comment that restates it.
 
 ## Forks and wiring
 
@@ -149,6 +150,7 @@ KamWithK/AnkiconnectAndroid     --pr-->  AnkiQuest/AnkiconnectAndroid master
 The full, generated map of every repository, upstream, package, submodule and shared workflow, with pinned versions and what is out of date, is <https://ankiquest.github.io/wiring.mmd> (Mermaid source) and <https://ankiquest.github.io/wiring.html> (rendered); read it when a change crosses repositories.
 
 - **Every fork** has one branch of ours, `master`: upstream's default branch plus our changes, consolidated. Upstream comes in through the sync job's pull request, merged as a merge commit; never squash or rebase it. Resolve its conflicts on its `sync/<owner>/<repo>` branch. Work from `master` and open pull requests against it.
+- **Our own names only.** Nothing we publish uses an upstream's namespace: no application id, provider authority, permission, intent action, Maven group or crate name of AnkiDroid (`com.ichi2`, `io.github.david-allison`) or any other upstream, and no build meant to replace or pose as an upstream app. Our names start with `org.ankiquest`. The one exception is the Kotlin packages of AnkiQuest-Android's `api/` library (published as `org.ankiquest:api`), which third-party apps compile against unchanged.
 - **Core forks** (AnkiQuest-Anki, AnkiQuest/Anki-Android-Backend): AnkiQuest-Anki `master` is ankitects/anki `main` plus the RWKV engine and FSRS-7 carried from JSchoreels' and kuma3's forks. AnkiQuest/Anki-Android-Backend `master` is upstream plus kuma3's backend wiring, with its `anki` submodule on a commit of AnkiQuest-Anki `master`; it publishes `org.ankiquest:ankiquest-backend-android`, `ankiquest-backend-core` and `ankiquest-android-backend-testing` to Maven Central on a `*-ankiquest.*` tag.
 - **Third-party app forks** (AnkiQuest/garmanki, AnkiQuest/ankidroid-mcp, AnkiQuest/AnkiconnectAndroid): `master` is our version, with CI, Nix and the AnkiQuest API library `org.ankiquest:api` (coming). The branches `ankidroid-provider-check` and `ankiquest-support` stay ready to propose upstream: upstream's style and languages, no AnkiQuest-only changes. Keep upstream's languages for upstream's code in every fork.
 - **Sync job** (AnkiQuest-Sync, daily and on demand): merges upstream's default branch into branch `sync/<owner>/<repo>` on each fork and opens or updates one pull request from it, `chore(sync): merge upstream <owner>/<repo> at <commit>`. A conflicting merge is committed with its conflict markers and the pull request lists the files: resolve them on that branch; the next run adds to it. The job regenerates `AGENTS.md` and `CLAUDE.md` in that merge, so a change to upstream's own `AGENTS.md` or `CLAUDE.md` arrives in the sync pull request. The other sources a fork carries are listed in `watched.json`, each with a mode: JSchoreels/anki and kuma3's core and backend are merged like an upstream, on `sync/<owner>/<repo>-<ref>`; open-spaced-repetition/fsrs-rs is a pin the `watch` job moves in a pull request (JSchoreels' FSRS-7 work is merged there); new upstream backend versions reach us as a pull request the `watch` job opens. The `mirror` job keeps the branches listed in `mirrors.json` on their source's commit, without pull requests: AnkiQuest-Android's `upstream-main` is ankidroid/Anki-Android `main`, the base of the `upstream/*` branches. It never force-pushes and never writes a default branch; never commit to a mirror. The `agents` job pushes the `AGENTS.md` updates, and the `art` job the Art pins.
@@ -208,7 +210,7 @@ The art is a matrix: companions by poses. The goal is a full matrix: every pose 
 
 ## Writing
 
-Write comments, commit messages, issues and PR descriptions with as few words as needed. No praise, no filler, no superlatives. Em dashes take no spaces around them.
+Write comments, commit messages, issues, reviews and PR descriptions with as few words as needed. Say each thing once, and say nothing when there is nothing to say. No praise, no filler, no superlatives. Em dashes take no spaces around them.
 
 Style for commit messages, pull request descriptions, issues and comments:
 
