@@ -14,13 +14,13 @@
         "lastModified": 1795718811,
         "narHash": "sha256-Tea+Bkdn+i//WeIw4iGOQmK/uMpUYBGyVtiPgVxIw2I=",
         "owner": "AnkiQuest",
-        "repo": "Dev",
+        "repo": "Infra",
         "rev": "490953a7f1c53cc2c6daa4f3e5abf7584b0e51b1",
         "type": "github"
       },
       "original": {
         "owner": "AnkiQuest",
-        "repo": "Dev",
+        "repo": "Infra",
         "type": "github"
       }
     },
