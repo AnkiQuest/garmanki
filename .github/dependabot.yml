@@ -30,7 +30,7 @@ updates:
     commit-message:
       prefix: ci
 
-  # flake.lock, which pins AnkiQuest/Dev, the dev shell's toolchain.
+  # flake.lock, which pins AnkiQuest/Infra, the dev shell's toolchain.
   - package-ecosystem: nix
     directory: /
     schedule:
