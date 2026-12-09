@@ -248,7 +248,7 @@ AnkiQuest/garmanki is a fork of [sypianski/garmanki](https://github.com/sypiansk
 
 ## Upstream guidance
 
-[sypianski/garmanki](https://github.com/sypianski/garmanki)'s own instructions, kept verbatim. The rules above override them; where they don't, they apply to upstream's code. AnkiQuest-Sync copies them from the upstream commit `master` last merged; don't edit them here.
+[sypianski/garmanki](https://github.com/sypianski/garmanki)'s own instructions, kept verbatim. The rules above override them; where they don't, they apply to upstream's code. AnkiQuest/Infra copies them from the upstream commit `master` last merged; don't edit them here.
 
 <!-- sypianski/garmanki: CLAUDE.md -->
 
