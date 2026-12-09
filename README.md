@@ -3,6 +3,10 @@
 AnkiQuest's fork of [sypianski/garmanki](https://github.com/sypianski/garmanki);
 everything below is upstream's README.
 
+[![CI](https://github.com/AnkiQuest/garmanki/actions/workflows/ankiquest-ci.yml/badge.svg?branch=master)](https://github.com/AnkiQuest/garmanki/actions/workflows/ankiquest-ci.yml?query=branch%3Amaster)
+[![Nightly](https://github.com/AnkiQuest/garmanki/actions/workflows/nightly.yml/badge.svg?branch=master)](https://github.com/AnkiQuest/garmanki/actions/workflows/nightly.yml?query=branch%3Amaster)
+[![Nightly downloads](https://img.shields.io/github/downloads/AnkiQuest/garmanki/nightly/total?label=nightly%20downloads)](https://github.com/AnkiQuest/garmanki/releases/tag/nightly)
+
 Unofficial Anki client for Garmin watches: a Connect IQ watch-app plus
 an Android companion that bridges to [AnkiDroid](https://github.com/ankidroid/Anki-Android)
 over Connect IQ BLE messaging. The scheduler stays in AnkiDroid — the
