@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Builds debug APKs on every push to master, one per ABI and a universal one,
+# Builds release APKs on every push to master, one per ABI and a universal one,
 # and publishes them as the "nightly" pre-release, replacing the previous one.
 # The newest builds are always at
 #   https://github.com/AnkiQuest/garmanki/releases/download/nightly/AnkiQuest-GarmAnki-nightly-<abi>.apk
@@ -36,5 +36,11 @@ jobs:
       name: AnkiQuest-GarmAnki
       working-directory: android
       gradle-args: -PabiSplits=true
+      # Release builds, signed with the companion apps' key, not a debug key.
+      build-type: release
+      signing: apksigner
+      key-alias: ankiquest-companions
+      cert-subject: CN=AnkiQuest Companions
     secrets:
-      DEBUG_KEYSTORE: ${{ secrets.NIGHTLY_DEBUG_KEYSTORE }}
+      SIGNING_KEYSTORE: ${{ secrets.COMPANION_RELEASE_KEYSTORE }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.COMPANION_RELEASE_KEY_PASSWORD }}
