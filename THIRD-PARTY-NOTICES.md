@@ -1,6 +1,7 @@
 # Third-party notices
 
-The garmanki source code is released under the [MIT License](LICENSE).
+This fork of garmanki is released under the [AGPL-3.0-or-later](LICENSE),
+upstream's source code under the [MIT License](LICENSES/MIT.txt).
 The files listed below are third-party works that keep their own licenses.
 
 ## Space Mono (font)

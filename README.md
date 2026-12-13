@@ -91,7 +91,7 @@ See [SCHEMA.md](SCHEMA.md) for the watch↔phone data contract and
 
 ## License
 
-[MIT](LICENSE) © 2026 Jakub Sypiański. Third-party components (the Space Mono
+This fork is [AGPL-3.0-or-later](LICENSE). Upstream's code in it is also
+available under the [MIT License](LICENSES/MIT.txt), © 2026 Jakub Sypiański;
+[NOTICE](NOTICE) lists AnkiQuest's files. Third-party components (the Space Mono
 font) keep their own licenses, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-AnkiQuest's additions are AGPL-3.0-or-later; [NOTICE](NOTICE) lists them.
