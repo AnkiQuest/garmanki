@@ -2,15 +2,15 @@ AnkiQuest changes
 =================
 
 This repository is AnkiQuest's fork of sypianski/garmanki, licensed
-under the MIT License (see LICENSE). Upstream's code keeps that licence
+under the MIT License (see LICENSES/MIT.txt). Upstream's code keeps that licence
 and its notices.
 
 AnkiQuest's additions are licensed under the GNU Affero General Public
 License, version 3 or (at your option) any later version
-(AGPL-3.0-or-later): https://www.gnu.org/licenses/agpl-3.0.html.
+(AGPL-3.0-or-later); LICENSE has its text.
 
 The combined app is therefore distributed under AGPL-3.0-or-later; the
-MIT notice in LICENSE stays with upstream's files.
+MIT notice in LICENSES/MIT.txt stays with upstream's files.
 
 Files added by AnkiQuest (source files carry
 `SPDX-License-Identifier: AGPL-3.0-or-later`):
