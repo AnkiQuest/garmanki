@@ -28,14 +28,20 @@ private class FakeAnki : AnkiBridge {
     var syncRequests = 0
     var failAnswers = false
 
+    /** Answers it saves before the app stops responding, as when its permission is revoked. */
+    var answersUntilGone = Int.MAX_VALUE
+
     override fun available() = true
     override fun hasPermission() = true
+    override fun reachable() = answersUntilGone > 0
     override fun listDecks() = listOf(AnkiDeck(1L, "Deck", 1, 1, 1, false))
     override fun dueCards(deckId: Long, limit: Int) =
         listOf(DueCard(100L, 0, 4, listOf("<1 min", "10 min", "3 d", "4 d")))
     override fun cardQA(noteId: Long, ord: Int) = CardQA("<b>front</b>", "back")
     override fun answerCard(noteId: Long, ord: Int, ease: Int, timeTakenMs: Long): Boolean {
         if (failAnswers) return false
+        if (answersUntilGone == 0) throw SecurityException("permission revoked")
+        answersUntilGone--
         answered.add(Triple(noteId, ord, ease))
         return true
     }
@@ -82,6 +88,9 @@ private class FakePrefs(
     override suspend fun setLastRev(rev: Int) { settings = settings.copy(lastRev = rev) }
     override suspend fun setLastAppliedBatch(batch: Int) {
         settings = settings.copy(lastAppliedBatch = batch)
+    }
+    override suspend fun setPartialBatch(batch: Int, rows: Int) {
+        settings = settings.copy(partialBatch = batch, partialRows = rows)
     }
     override suspend fun recordReplays(count: Int, epochDay: Long) {
         if (count > 0) replays.add(count to epochDay)
@@ -158,6 +167,56 @@ class SyncEngineTest {
         assertEquals(0, ack["applied"])
         assertEquals(1, ack["stale"])
         assertTrue(prefs.replays.isEmpty())
+    }
+
+    @Test
+    fun `answers the flashcard app can't save stay on the watch until it can`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+
+        engine.applyAnswers(answers(batch = 5))
+
+        assertTrue(ciq.sent.isEmpty()) // an ack would make the watch drop them
+        assertTrue(ciq.pushes.isEmpty())
+        assertEquals(0, prefs.settings.lastAppliedBatch)
+        assertTrue(prefs.replays.isEmpty())
+
+        anki.answersUntilGone = Int.MAX_VALUE
+        engine.applyAnswers(answers(batch = 5))
+
+        assertEquals(listOf(Triple(100L, 0, 3)), anki.answered)
+        assertEquals(5, ciq.sent.single()["batch"])
+        assertEquals(5, prefs.settings.lastAppliedBatch)
+    }
+
+    @Test
+    fun `a batch cut short continues where it stopped`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 1 }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        val batch = WatchMessage.Answers(
+            batch = 5,
+            ans = listOf(
+                listOf("100:0", "100", 0, 3, 4000, 0),
+                listOf("200:0", "200", 0, 1, 4000, 0),
+            ),
+            act = listOf(listOf("200:0", "200", 0, "flag")),
+        )
+
+        engine.applyAnswers(batch)
+        assertTrue(ciq.sent.isEmpty())
+
+        anki.answersUntilGone = Int.MAX_VALUE
+        engine.applyAnswers(batch)
+
+        assertEquals(listOf(Triple(100L, 0, 3), Triple(200L, 0, 1)), anki.answered)
+        assertEquals(listOf(200L to FLAG_TAG), anki.tags)
+        assertEquals(listOf(1, 1), prefs.replays.map { it.first })
+        assertEquals(5, ciq.sent.single()["batch"])
+        assertEquals(0, prefs.settings.partialBatch) // a later batch 5 is applied in full
     }
 
     @Test

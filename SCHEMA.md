@@ -61,7 +61,10 @@ Watch app UUID: `b1b0cef8a5b246af9c8ea2951c2d6bba`.
 - `answers.act` — `[[cid, nid, ord, action]…]`,
   `action ∈ {"susp","bury","flag","del"}`.
 - `batch` — watch-side monotonic Int. The companion MUST treat a batch id
-  it has already applied as a duplicate: re-ack, do not re-apply.
+  it has already applied as a duplicate: re-ack, do not re-apply. It MUST
+  NOT ack a batch it could not finish because the flashcard app does not
+  respond: the watch keeps the rows and resends the same batch, and the
+  companion continues after the rows it already handled.
 
 ## §4 Messages, phone → watch
 
@@ -158,7 +161,9 @@ If `front` ends up empty → skip the card and count it as `skipped`
   drops the choice and asks again; an uninstalled choice falls back to
   AnkiDroid.
 - Replay: ease 1–4 → `EASE_1..EASE_4` with `TIME_TAKEN`; a card that
-  fails to apply counts as `stale` (best effort, no retry).
+  fails to apply counts as `stale` (best effort, no retry). When the app
+  itself does not respond (uninstalled, permission revoked, collection
+  unavailable), the batch stops there and is not acked (§3).
 - Actions: `susp` → `SUSPEND=1`; `bury` → `BURY=1`;
   `flag` → append note tag `garmanki-flag`;
   `del` → `SUSPEND=1` + append tag `garmanki-delete` (soft delete —

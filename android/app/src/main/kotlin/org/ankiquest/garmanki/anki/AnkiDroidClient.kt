@@ -33,6 +33,9 @@ data class CardQA(val questionHtml: String, val answerHtml: String)
 interface AnkiBridge {
     fun available(): Boolean
     fun hasPermission(): Boolean
+
+    /** Whether the flashcard app can be asked for its decks right now. */
+    fun reachable(): Boolean
     fun listDecks(): List<AnkiDeck>
     fun dueCards(deckId: Long, limit: Int): List<DueCard>
     fun cardQA(noteId: Long, ord: Int): CardQA?
@@ -72,6 +75,13 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
     override fun hasPermission(): Boolean {
         val app = current() ?: return false
         return context.checkSelfPermission(app.permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun reachable(): Boolean {
+        val app = current() ?: return false
+        return runCatching {
+            resolver.query(FlashCards.decksUri(app), null, null, null, null)?.use { true } ?: false
+        }.getOrDefault(false)
     }
 
     override fun listDecks(): List<AnkiDeck> {

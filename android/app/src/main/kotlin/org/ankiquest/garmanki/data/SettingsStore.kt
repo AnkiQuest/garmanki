@@ -30,6 +30,9 @@ data class Settings(
     val guideReset: Int = 0,
     /** Bezel marks on the watch answer screen, SCHEMA.md §8 `tm`: SettingsStore.TICK_*. */
     val tickMode: Int = SettingsStore.DEFAULT_TICK_MODE,
+    /** Batch cut short when the flashcard app stopped responding, and how many of its rows were handled. */
+    val partialBatch: Int = 0,
+    val partialRows: Int = 0,
     /** App appearance, SettingsStore.THEME_*: "system" (dynamic/slate) or "eink". */
     val themeMode: String = SettingsStore.THEME_SYSTEM,
 )
@@ -39,6 +42,7 @@ interface SyncPrefs {
     suspend fun snapshot(): Settings
     suspend fun setLastRev(rev: Int)
     suspend fun setLastAppliedBatch(batch: Int)
+    suspend fun setPartialBatch(batch: Int, rows: Int)
     suspend fun recordReplays(count: Int, epochDay: Long)
     suspend fun setLastAnkiSyncMs(ms: Long)
     suspend fun setLastGarminSyncMs(ms: Long)
@@ -53,6 +57,8 @@ class SettingsStore(private val context: Context) : SyncPrefs {
         val cardLimit = intPreferencesKey("cardLimit")
         val lastRev = intPreferencesKey("lastRev")
         val lastAppliedBatch = intPreferencesKey("lastAppliedBatch")
+        val partialBatch = intPreferencesKey("partialBatch")
+        val partialRows = intPreferencesKey("partialRows")
         val replayLog = stringPreferencesKey("replayLog")
         val lastAnkiSyncMs = longPreferencesKey("lastAnkiSyncMs")
         val lastGarminSyncMs = longPreferencesKey("lastGarminSyncMs")
@@ -73,6 +79,8 @@ class SettingsStore(private val context: Context) : SyncPrefs {
             cardLimit = p[Keys.cardLimit] ?: DEFAULT_CARD_LIMIT,
             lastRev = p[Keys.lastRev] ?: 0,
             lastAppliedBatch = p[Keys.lastAppliedBatch] ?: 0,
+            partialBatch = p[Keys.partialBatch] ?: 0,
+            partialRows = p[Keys.partialRows] ?: 0,
             replayLog = decodeLog(p[Keys.replayLog]),
             lastAnkiSyncMs = p[Keys.lastAnkiSyncMs] ?: 0L,
             lastGarminSyncMs = p[Keys.lastGarminSyncMs] ?: 0L,
@@ -100,6 +108,13 @@ class SettingsStore(private val context: Context) : SyncPrefs {
 
     override suspend fun setLastAppliedBatch(batch: Int) {
         context.dataStore.edit { it[Keys.lastAppliedBatch] = batch }
+    }
+
+    override suspend fun setPartialBatch(batch: Int, rows: Int) {
+        context.dataStore.edit {
+            it[Keys.partialBatch] = batch
+            it[Keys.partialRows] = rows
+        }
     }
 
     override suspend fun setLastAnkiSyncMs(ms: Long) {
