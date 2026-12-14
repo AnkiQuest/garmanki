@@ -139,39 +139,29 @@ class SyncEngine(
             sendAck(a.batch, applied = 0, stale = 0)
             return
         }
+        val rows: List<() -> Boolean> =
+            a.ans.map { row -> { applyAnswer(row) } } + a.act.map { row -> { applyAction(row) } }
+        val handled = if (s.partialBatch == a.batch) s.partialRows else 0
         var answersApplied = 0
         var applied = 0
         var stale = 0
-        for (row in a.ans) {
-            val nid = asLong(row.getOrNull(1))
-            val ord = asInt(row.getOrNull(2))
-            val ease = asInt(row.getOrNull(3))?.coerceIn(1, 4)
-            val timeMs = (asLong(row.getOrNull(4)) ?: 0L).coerceIn(0L, 60_000L)
-            val ok = if (nid != null && ord != null && ease != null) {
-                runCatching { anki.answerCard(nid, ord, ease, timeMs) }.getOrDefault(false)
-            } else {
-                false
-            }
-            if (ok) {
+        for (i in handled until rows.size) {
+            if (runCatching(rows[i]).getOrDefault(false)) {
                 applied++
-                answersApplied++
-            } else {
+                if (i < a.ans.size) answersApplied++
+            } else if (anki.reachable()) {
                 stale++
-            }
-        }
-        for (row in a.act) {
-            val nid = asLong(row.getOrNull(1))
-            val ord = asInt(row.getOrNull(2))
-            val action = row.getOrNull(3) as? String
-            val ok = if (nid != null && ord != null && action != null) {
-                runCatching { applyAction(nid, ord, action) }.getOrDefault(false)
             } else {
-                false
+                // Not acknowledged, so the watch keeps the batch and resends it (SCHEMA.md §3).
+                prefs.recordReplays(answersApplied, epochDay())
+                prefs.setPartialBatch(a.batch, i)
+                return
             }
-            if (ok) applied++ else stale++
         }
         prefs.recordReplays(answersApplied, epochDay())
         prefs.setLastAppliedBatch(a.batch)
+        // A reinstalled watch app starts its batch ids over: never skip rows of a new batch.
+        if (s.partialBatch != 0) prefs.setPartialBatch(batch = 0, rows = 0)
         _ui.value = _ui.value.copy(lastApplied = applied to stale)
         sendAck(a.batch, applied, stale)
 
@@ -182,6 +172,21 @@ class SyncEngine(
             runCatching { anki.requestSync() }
             prefs.setLastAnkiSyncMs(now)
         }
+    }
+
+    private fun applyAnswer(row: List<Any?>): Boolean {
+        val nid = asLong(row.getOrNull(1)) ?: return false
+        val ord = asInt(row.getOrNull(2)) ?: return false
+        val ease = asInt(row.getOrNull(3))?.coerceIn(1, 4) ?: return false
+        val timeMs = (asLong(row.getOrNull(4)) ?: 0L).coerceIn(0L, 60_000L)
+        return anki.answerCard(nid, ord, ease, timeMs)
+    }
+
+    private fun applyAction(row: List<Any?>): Boolean {
+        val nid = asLong(row.getOrNull(1)) ?: return false
+        val ord = asInt(row.getOrNull(2)) ?: return false
+        val action = row.getOrNull(3) as? String ?: return false
+        return applyAction(nid, ord, action)
     }
 
     private fun applyAction(nid: Long, ord: Int, action: String): Boolean = when (action) {

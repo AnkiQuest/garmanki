@@ -216,6 +216,7 @@ class SyncEngineTest {
         assertEquals(listOf(200L to FLAG_TAG), anki.tags)
         assertEquals(listOf(1, 1), prefs.replays.map { it.first })
         assertEquals(5, ciq.sent.single()["batch"])
+        assertEquals(0, prefs.settings.partialBatch) // a later batch 5 is applied in full
     }
 
     @Test
