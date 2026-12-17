@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Labels
+
+# The labelling AnkiQuest repositories share, from AnkiQuest/Infra's reusable
+# workflows: the label set (labels.json there), "Has Conflicts", "Needs
+# Review", "New contributor", area labels from .github/labeler.yml and
+# "Needs Triage" on issues. Nothing here checks out or runs pull request code.
+
+on:
+  push:
+    branches: [master]
+  # This workflow runs from the default branch. The read-only scan produces
+  # no artifacts. Label updates use GitHub's own PR records.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Pull request scan]
+    types: [completed]
+  issues:
+    types: [opened, reopened, labeled, closed]
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# No concurrency group: GitHub would cancel queued runs, and a cancelled
+# run stays on the head commit as a failed check. Every job reads the
+# current state from the API and labels idempotently, so overlapping runs
+# are safe (pr-labels.yml).
+
+jobs:
+  labels:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: AnkiQuest/Infra/.github/workflows/labels.yml@master
+    permissions:
+      contents: read
+      issues: write # creates and updates labels
+
+  # A base branch update can change the mergeability of every open PR.
+  conflict-labels:
+    if: >-
+      github.repository_owner == 'AnkiQuest'
+      && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write # labels pull requests
+    steps:
+      - uses: AnkiQuest/Infra/.github/actions/conflict-scan@master
+
+  pull-requests:
+    if: >-
+      contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
+      || (github.event_name == 'workflow_run'
+        && contains(fromJSON('["pull_request", "pull_request_review"]'), github.event.workflow_run.event))
+    uses: AnkiQuest/Infra/.github/workflows/pr-labels.yml@master
+    permissions:
+      contents: read
+      pull-requests: write # labels pull requests
+
+  issues:
+    if: github.event_name == 'issues'
+    uses: AnkiQuest/Infra/.github/workflows/issue-labels.yml@master
+    permissions:
+      contents: read
+      issues: write # labels issues
