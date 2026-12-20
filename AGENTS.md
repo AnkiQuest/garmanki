@@ -24,7 +24,7 @@ All under [github.com/AnkiQuest](https://github.com/AnkiQuest). Every default br
 | AnkiBlock | TrimeraDev/AnkiBlock | Blocks distracting apps until the day's AnkiDroid or AnkiQuest reviews are done. |
 | Hoshi-Reader-Android | HuangAntimony/Hoshi-Reader-Android | Japanese EPUB reader with Yomitan lookup that mines cards into AnkiDroid or AnkiQuest. |
 | AnkiDroid-Wear | wlky/AnkiDroid-Wear | Review AnkiDroid or AnkiQuest cards on Wear OS watches. |
-| Infra | none | The development environment: dev shells, toolchain pins, shared workflows and label set, NixOS on WSL, NixOS and nix-darwin modules, Windows and dev container setup. The NixOS configuration of the host that serves ankiquest.org (`hosting/`). The scheduled jobs (fork sync, watched sources, mirrors, `AGENTS.md` distribution, art pins) and the source of every `AGENTS.md` (`agents/`). |
+| Infra | none | The development environment: dev shells, toolchain pins, shared workflows and label set, NixOS on WSL, NixOS and nix-darwin modules, Windows and dev container setup. The NixOS configuration and cloud setup of the host that serves ankiquest.org (`hosting/`). The scheduled jobs (fork sync, watched sources, mirrors, `AGENTS.md` distribution, art pins) and the source of every `AGENTS.md` (`agents/`). |
 | AnkiQuest.github.io | none | Art: the pose masters, the archive, the exporter and the `art-<N>` releases, under `art/`. The art gallery (coming). |
 
 ## People
