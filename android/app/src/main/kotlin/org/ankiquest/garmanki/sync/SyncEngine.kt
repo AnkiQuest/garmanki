@@ -1,6 +1,7 @@
 package org.ankiquest.garmanki.sync
 
 import org.ankiquest.garmanki.anki.AnkiBridge
+import org.ankiquest.garmanki.anki.ProviderChanged
 import org.ankiquest.garmanki.ciq.CiqLink
 import org.ankiquest.garmanki.ciq.PushStatus
 import org.ankiquest.garmanki.ciq.StatePayload
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.security.MessageDigest
+import java.util.Base64
 
 const val FLAG_TAG = "garmanki-flag"
 const val DELETE_TAG = "garmanki-delete"
@@ -70,7 +73,8 @@ class SyncEngine(
         _ui.value = _ui.value.copy(busy = true)
         try {
             val s = prefs.snapshot()
-            val chosen = anki.listDecks()
+            val source = anki.sourceId() ?: return@withLock false
+            val chosen = anki.listDecks(source)
                 .filter { s.selectedDecks.contains(it.id.toString()) }
                 .take(8)
             val decks = mutableListOf<WatchDeck>()
@@ -78,8 +82,8 @@ class SyncEngine(
             var skipped = 0
             chosen.forEachIndexed { idx, d ->
                 decks.add(WatchDeck(idx, d.id.toString(), d.name, d.new, d.learn, d.review))
-                for (due in anki.dueCards(d.id, s.cardLimit)) {
-                    val qa = anki.cardQA(due.noteId, due.ord)
+                for (due in anki.dueCards(source, d.id, s.cardLimit)) {
+                    val qa = anki.cardQA(source, due.noteId, due.ord)
                     if (qa == null) {
                         skipped++
                         continue
@@ -91,7 +95,7 @@ class SyncEngine(
                     }
                     cards.add(
                         WatchCard(
-                            cid = "${due.noteId}:${due.ord}",
+                            cid = cardId(source, due.noteId, due.ord),
                             nid = due.noteId.toString(),
                             ord = due.ord,
                             deckIdx = idx,
@@ -117,6 +121,10 @@ class SyncEngine(
                     "tm" to s.tickMode,
                 ),
             )
+            // A switch during the last read must not publish the old queue as the new one.
+            if (anki.sourceId() != source) {
+                return@withLock false
+            }
             val result = ciq.push(chunks, rev)
             if (result is PushStatus.Done) {
                 prefs.setLastRev(rev)
@@ -125,6 +133,8 @@ class SyncEngine(
             _ui.value = UiState(busy = false, lastPush = result, skipped = skipped,
                 lastApplied = _ui.value.lastApplied)
             result is PushStatus.Done
+        } catch (_: ProviderChanged) {
+            false
         } finally {
             if (_ui.value.busy) {
                 _ui.value = _ui.value.copy(busy = false)
@@ -134,22 +144,48 @@ class SyncEngine(
 
     suspend fun applyAnswers(a: WatchMessage.Answers) {
         val s = prefs.snapshot()
+        val rows = a.ans + a.act
+        // An old, unbound CID cannot prove its collection, even on a duplicate batch ID.
+        if (rows.any { !BOUND_CID.matches(it.getOrNull(0) as? String ?: "") }) {
+            return
+        }
         if (a.batch == s.lastAppliedBatch) {
             // Duplicate delivery (lost ack) — re-ack, never re-apply (SCHEMA.md §3).
             sendAck(a.batch, applied = 0, stale = 0)
             return
         }
-        val rows: List<() -> Boolean> =
-            a.ans.map { row -> { applyAnswer(row) } } + a.act.map { row -> { applyAction(row) } }
         val handled = if (s.partialBatch == a.batch) s.partialRows else 0
         var answersApplied = 0
         var applied = 0
         var stale = 0
+        var lastSource: String? = null
         for (i in handled until rows.size) {
-            if (runCatching(rows[i]).getOrDefault(false)) {
+            val row = rows[i]
+            val source = anki.sourceId()
+            val nid = asLong(row.getOrNull(1))
+            val ord = asInt(row.getOrNull(2))
+            if (source == null || nid == null || ord == null ||
+                row.getOrNull(0) != cardId(source, nid, ord)
+            ) {
+                // A different collection (or an unidentified row) is not a stale card.
+                prefs.recordReplays(answersApplied, epochDay())
+                prefs.setPartialBatch(a.batch, i)
+                return
+            }
+
+            val result = runCatching {
+                if (i < a.ans.size) {
+                    applyAnswer(source, row)
+                } else {
+                    applyAction(source, row)
+                }
+            }
+            if (result.getOrDefault(false)) {
                 applied++
-                if (i < a.ans.size) answersApplied++
-            } else if (anki.reachable()) {
+                if (i < a.ans.size) {
+                    answersApplied++
+                }
+            } else if (result.exceptionOrNull() !is ProviderChanged && anki.reachable(source)) {
                 stale++
             } else {
                 // Not acknowledged, so the watch keeps the batch and resends it (SCHEMA.md §3).
@@ -157,6 +193,7 @@ class SyncEngine(
                 prefs.setPartialBatch(a.batch, i)
                 return
             }
+            lastSource = source
         }
         prefs.recordReplays(answersApplied, epochDay())
         prefs.setLastAppliedBatch(a.batch)
@@ -168,34 +205,35 @@ class SyncEngine(
         pushState() // hand the watch a fresh queue right away
 
         val now = clock()
-        if (now - s.lastAnkiSyncMs > SYNC_MIN_INTERVAL_MS) {
-            runCatching { anki.requestSync() }
-            prefs.setLastAnkiSyncMs(now)
+        if (lastSource != null && now - s.lastAnkiSyncMs > SYNC_MIN_INTERVAL_MS) {
+            if (runCatching { anki.requestSync(lastSource) }.isSuccess) {
+                prefs.setLastAnkiSyncMs(now)
+            }
         }
     }
 
-    private fun applyAnswer(row: List<Any?>): Boolean {
+    private fun applyAnswer(source: String, row: List<Any?>): Boolean {
         val nid = asLong(row.getOrNull(1)) ?: return false
         val ord = asInt(row.getOrNull(2)) ?: return false
         val ease = asInt(row.getOrNull(3))?.coerceIn(1, 4) ?: return false
         val timeMs = (asLong(row.getOrNull(4)) ?: 0L).coerceIn(0L, 60_000L)
-        return anki.answerCard(nid, ord, ease, timeMs)
+        return anki.answerCard(source, nid, ord, ease, timeMs)
     }
 
-    private fun applyAction(row: List<Any?>): Boolean {
+    private fun applyAction(source: String, row: List<Any?>): Boolean {
         val nid = asLong(row.getOrNull(1)) ?: return false
         val ord = asInt(row.getOrNull(2)) ?: return false
         val action = row.getOrNull(3) as? String ?: return false
-        return applyAction(nid, ord, action)
+        return applyAction(source, nid, ord, action)
     }
 
-    private fun applyAction(nid: Long, ord: Int, action: String): Boolean = when (action) {
-        "susp" -> anki.suspendCard(nid, ord)
-        "bury" -> anki.buryCard(nid, ord)
-        "flag" -> anki.addTag(nid, FLAG_TAG)
+    private fun applyAction(source: String, nid: Long, ord: Int, action: String): Boolean = when (action) {
+        "susp" -> anki.suspendCard(source, nid, ord)
+        "bury" -> anki.buryCard(source, nid, ord)
+        "flag" -> anki.addTag(source, nid, FLAG_TAG)
         // Soft delete (DECYZJE.md D4): out of rotation now, hard-deleted by
         // the user in Anki via the tag filter.
-        "del" -> anki.suspendCard(nid, ord) && anki.addTag(nid, DELETE_TAG)
+        "del" -> anki.suspendCard(source, nid, ord) && anki.addTag(source, nid, DELETE_TAG)
         else -> false
     }
 
@@ -212,6 +250,16 @@ class SyncEngine(
 
     private companion object {
         const val SYNC_MIN_INTERVAL_MS = 5 * 60_000L
+
+        // Fixed-size 128-bit SHA-256 prefix, Base64URL without padding. A legacy nid:ord
+        // cannot match it; the watch never interprets the opaque CID.
+        val BOUND_CID = Regex("[A-Za-z0-9_-]{22}")
+
+        fun cardId(source: String, nid: Long, ord: Int): String {
+            val full = MessageDigest.getInstance("SHA-256")
+                .digest("$source:$nid:$ord".toByteArray(Charsets.UTF_8))
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(full.copyOf(16))
+        }
 
         fun asInt(v: Any?): Int? = (v as? Number)?.toInt()
 

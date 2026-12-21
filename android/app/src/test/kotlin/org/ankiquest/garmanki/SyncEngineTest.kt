@@ -4,6 +4,7 @@ import org.ankiquest.garmanki.anki.AnkiBridge
 import org.ankiquest.garmanki.anki.AnkiDeck
 import org.ankiquest.garmanki.anki.CardQA
 import org.ankiquest.garmanki.anki.DueCard
+import org.ankiquest.garmanki.anki.ProviderChanged
 import org.ankiquest.garmanki.ciq.CiqLink
 import org.ankiquest.garmanki.ciq.PushStatus
 import org.ankiquest.garmanki.ciq.WatchMessage
@@ -39,18 +40,32 @@ private class FakeAnki : AnkiBridge {
     /** Answers it saves before the app stops responding, as when its permission is revoked. */
     var answersUntilGone = Int.MAX_VALUE
 
+    override fun sourceId() = source
+    private fun checkSource(expected: String) {
+        if (source != expected) {
+            throw ProviderChanged()
+        }
+    }
+
     override fun available() = true
     override fun hasPermission() = true
-    override fun reachable() = answersUntilGone > 0
-    override fun listDecks(): List<AnkiDeck> {
+    override fun reachable(source: String) = this.source == source && answersUntilGone > 0
+    override fun listDecks(source: String): List<AnkiDeck> {
+        checkSource(source)
         val decks = listOf(AnkiDeck(1L, "Deck", 1, 1, 1, false))
         afterDeckRead?.invoke()
         return decks
     }
-    override fun dueCards(deckId: Long, limit: Int) =
-        listOf(DueCard(100L, 0, 4, listOf("<1 min", "10 min", "3 d", "4 d")))
-    override fun cardQA(noteId: Long, ord: Int) = CardQA("<b>front</b>", "back")
-    override fun answerCard(noteId: Long, ord: Int, ease: Int, timeTakenMs: Long): Boolean {
+    override fun dueCards(source: String, deckId: Long, limit: Int): List<DueCard> {
+        checkSource(source)
+        return listOf(DueCard(100L, 0, 4, listOf("<1 min", "10 min", "3 d", "4 d")))
+    }
+    override fun cardQA(source: String, noteId: Long, ord: Int): CardQA {
+        checkSource(source)
+        return CardQA("<b>front</b>", "back")
+    }
+    override fun answerCard(source: String, noteId: Long, ord: Int, ease: Int, timeTakenMs: Long): Boolean {
+        checkSource(source)
         if (failAnswers) return false
         if (answersUntilGone == 0) throw SecurityException("permission revoked")
         answersUntilGone--
@@ -59,20 +74,26 @@ private class FakeAnki : AnkiBridge {
         afterAnswer?.invoke()
         return true
     }
-    override fun suspendCard(noteId: Long, ord: Int): Boolean {
+    override fun suspendCard(source: String, noteId: Long, ord: Int): Boolean {
+        checkSource(source)
         suspended.add(noteId to ord)
         afterSuspend?.invoke()
         return true
     }
-    override fun buryCard(noteId: Long, ord: Int): Boolean {
+    override fun buryCard(source: String, noteId: Long, ord: Int): Boolean {
+        checkSource(source)
         buried.add(noteId to ord); return true
     }
-    override fun addTag(noteId: Long, tag: String): Boolean {
+    override fun addTag(source: String, noteId: Long, tag: String): Boolean {
+        checkSource(source)
         tags.add(noteId to tag)
         tagSources.add(source)
         return true
     }
-    override fun requestSync() { syncRequests++ }
+    override fun requestSync(source: String) {
+        checkSource(source)
+        syncRequests++
+    }
 }
 
 private class FakeCiq : CiqLink {
@@ -123,10 +144,16 @@ private class FakePrefs(
 
 class SyncEngineTest {
 
+    // SHA-256 prefix of "A:100:0" and "A:200:0", in Base64URL.
+    private companion object {
+        const val CID_100 = "FHDXy1dErHgsuWV10z_JmQ"
+        const val CID_200 = "pnI2YHaW7xXRnCt09JnCgA"
+    }
+
     private fun answers(batch: Int) = WatchMessage.Answers(
         batch = batch,
-        ans = listOf(listOf("100:0", "100", 0, 3, 4000, 1_700_000_000)),
-        act = listOf(listOf("100:0", "100", 0, "flag")),
+        ans = listOf(listOf(CID_100, "100", 0, 3, 4000, 1_700_000_000)),
+        act = listOf(listOf(CID_100, "100", 0, "flag")),
     )
 
     // The watch sends the same opaque CID, note ID and ordinal it received.
@@ -313,7 +340,7 @@ class SyncEngineTest {
         val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
 
         engine.applyAnswers(
-            WatchMessage.Answers(3, ans = listOf(listOf("100:0", "100", 0, 3, 100, 0)), act = emptyList())
+            WatchMessage.Answers(3, ans = listOf(listOf(CID_100, "100", 0, 3, 100, 0)), act = emptyList())
         )
 
         val ack = ciq.sent.single()
@@ -353,10 +380,10 @@ class SyncEngineTest {
         val batch = WatchMessage.Answers(
             batch = 5,
             ans = listOf(
-                listOf("100:0", "100", 0, 3, 4000, 0),
-                listOf("200:0", "200", 0, 1, 4000, 0),
+                listOf(CID_100, "100", 0, 3, 4000, 0),
+                listOf(CID_200, "200", 0, 1, 4000, 0),
             ),
-            act = listOf(listOf("200:0", "200", 0, "flag")),
+            act = listOf(listOf(CID_200, "200", 0, "flag")),
         )
 
         engine.applyAnswers(batch)
@@ -379,7 +406,7 @@ class SyncEngineTest {
         val engine = SyncEngine(anki, ciq, FakePrefs(), this, clock = { 1_000_000L })
 
         engine.applyAnswers(
-            WatchMessage.Answers(2, ans = emptyList(), act = listOf(listOf("100:0", "100", 0, "del")))
+            WatchMessage.Answers(2, ans = emptyList(), act = listOf(listOf(CID_100, "100", 0, "del")))
         )
 
         assertEquals(listOf(100L to 0), anki.suspended)

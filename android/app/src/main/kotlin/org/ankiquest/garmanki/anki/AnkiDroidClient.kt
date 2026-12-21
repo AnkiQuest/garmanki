@@ -29,21 +29,24 @@ data class DueCard(
 
 data class CardQA(val questionHtml: String, val answerHtml: String)
 
+class ProviderChanged : IllegalStateException("Flashcard app changed")
+
 /** Seam for SyncEngine tests — AnkiDroidClient is the real implementation. */
 interface AnkiBridge {
+    fun sourceId(): String?
     fun available(): Boolean
     fun hasPermission(): Boolean
 
     /** Whether the flashcard app can be asked for its decks right now. */
-    fun reachable(): Boolean
-    fun listDecks(): List<AnkiDeck>
-    fun dueCards(deckId: Long, limit: Int): List<DueCard>
-    fun cardQA(noteId: Long, ord: Int): CardQA?
-    fun answerCard(noteId: Long, ord: Int, ease: Int, timeTakenMs: Long): Boolean
-    fun suspendCard(noteId: Long, ord: Int): Boolean
-    fun buryCard(noteId: Long, ord: Int): Boolean
-    fun addTag(noteId: Long, tag: String): Boolean
-    fun requestSync()
+    fun reachable(source: String): Boolean
+    fun listDecks(source: String): List<AnkiDeck>
+    fun dueCards(source: String, deckId: Long, limit: Int): List<DueCard>
+    fun cardQA(source: String, noteId: Long, ord: Int): CardQA?
+    fun answerCard(source: String, noteId: Long, ord: Int, ease: Int, timeTakenMs: Long): Boolean
+    fun suspendCard(source: String, noteId: Long, ord: Int): Boolean
+    fun buryCard(source: String, noteId: Long, ord: Int): Boolean
+    fun addTag(source: String, noteId: Long, tag: String): Boolean
+    fun requestSync(source: String)
 }
 
 /**
@@ -70,6 +73,26 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
     /** Chosen app, re-checked (package, certificate, authority) before every use. */
     private fun current(): FlashcardApp? = (apps.resolve() as? FlashcardAppState.Ready)?.app
 
+    /** The verified app and its signing lineage, not merely the selected authority. */
+    private fun identity(app: FlashcardApp): String? {
+        val signers = installed.signerDigests(app.packageName)
+        if (signers.isEmpty()) {
+            return null
+        }
+        return app.packageName + "/" + signers.sorted().joinToString("+")
+    }
+
+    override fun sourceId(): String? = current()?.let(::identity)
+
+    /** Resolve once per call, then use only that app's URI. Never fall back for bound work. */
+    private fun bound(source: String): FlashcardApp {
+        val app = current() ?: throw ProviderChanged()
+        if (identity(app) != source) {
+            throw ProviderChanged()
+        }
+        return app
+    }
+
     override fun available(): Boolean = current() != null
 
     override fun hasPermission(): Boolean {
@@ -77,15 +100,21 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
         return context.checkSelfPermission(app.permission) == PackageManager.PERMISSION_GRANTED
     }
 
-    override fun reachable(): Boolean {
-        val app = current() ?: return false
+    override fun reachable(source: String): Boolean {
         return runCatching {
+            val app = bound(source)
             resolver.query(FlashCards.decksUri(app), null, null, null, null)?.use { true } ?: false
         }.getOrDefault(false)
     }
 
-    override fun listDecks(): List<AnkiDeck> {
-        val app = current() ?: return emptyList()
+    /** Unbound UI deck picker reads the currently selected app only. */
+    fun listDecks(): List<AnkiDeck> {
+        val source = sourceId() ?: return emptyList()
+        return listDecks(source)
+    }
+
+    override fun listDecks(source: String): List<AnkiDeck> {
+        val app = bound(source)
         val out = mutableListOf<AnkiDeck>()
         resolver.query(FlashCards.decksUri(app), null, null, null, null)?.use { c ->
             val iId = c.getColumnIndex(FlashCards.Deck.DECK_ID)
@@ -110,8 +139,8 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
         return out
     }
 
-    override fun dueCards(deckId: Long, limit: Int): List<DueCard> {
-        val app = current() ?: return emptyList()
+    override fun dueCards(source: String, deckId: Long, limit: Int): List<DueCard> {
+        val app = bound(source)
         val out = mutableListOf<DueCard>()
         // Selection string format is parsed by AnkiDroid itself — documented
         // example: selector "limit=?, deckID=?", args ["5", "123456789"].
@@ -140,8 +169,8 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
         return out
     }
 
-    override fun cardQA(noteId: Long, ord: Int): CardQA? {
-        val app = current() ?: return null
+    override fun cardQA(source: String, noteId: Long, ord: Int): CardQA? {
+        val app = bound(source)
         val uri = FlashCards.notesUri(app).buildUpon()
             .appendPath(noteId.toString())
             .appendPath("cards")
@@ -162,8 +191,8 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
         return null
     }
 
-    override fun answerCard(noteId: Long, ord: Int, ease: Int, timeTakenMs: Long): Boolean {
-        val app = current() ?: return false
+    override fun answerCard(source: String, noteId: Long, ord: Int, ease: Int, timeTakenMs: Long): Boolean {
+        val app = bound(source)
         val values = ContentValues().apply {
             put(FlashCards.ReviewInfo.NOTE_ID, noteId)
             put(FlashCards.ReviewInfo.CARD_ORD, ord)
@@ -173,14 +202,14 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
         return resolver.update(FlashCards.scheduleUri(app), values, null, null) > 0
     }
 
-    override fun suspendCard(noteId: Long, ord: Int): Boolean =
-        setScheduleFlag(noteId, ord, FlashCards.ReviewInfo.SUSPEND)
+    override fun suspendCard(source: String, noteId: Long, ord: Int): Boolean =
+        setScheduleFlag(source, noteId, ord, FlashCards.ReviewInfo.SUSPEND)
 
-    override fun buryCard(noteId: Long, ord: Int): Boolean =
-        setScheduleFlag(noteId, ord, FlashCards.ReviewInfo.BURY)
+    override fun buryCard(source: String, noteId: Long, ord: Int): Boolean =
+        setScheduleFlag(source, noteId, ord, FlashCards.ReviewInfo.BURY)
 
-    private fun setScheduleFlag(noteId: Long, ord: Int, column: String): Boolean {
-        val app = current() ?: return false
+    private fun setScheduleFlag(source: String, noteId: Long, ord: Int, column: String): Boolean {
+        val app = bound(source)
         val values = ContentValues().apply {
             put(FlashCards.ReviewInfo.NOTE_ID, noteId)
             put(FlashCards.ReviewInfo.CARD_ORD, ord)
@@ -189,8 +218,8 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
         return resolver.update(FlashCards.scheduleUri(app), values, null, null) > 0
     }
 
-    override fun addTag(noteId: Long, tag: String): Boolean {
-        val app = current() ?: return false
+    override fun addTag(source: String, noteId: Long, tag: String): Boolean {
+        val app = bound(source)
         val noteUri = Uri.withAppendedPath(FlashCards.notesUri(app), noteId.toString())
         var tags = ""
         resolver.query(noteUri, arrayOf(FlashCards.Note.TAGS), null, null, null)?.use { c ->
@@ -207,13 +236,13 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
         val values = ContentValues().apply {
             put(FlashCards.Note.TAGS, (list + tag).joinToString(" "))
         }
+        bound(source)
         return resolver.update(noteUri, values, null, null) > 0
     }
 
-    override fun requestSync() {
-        val app = current() ?: return
+    override fun requestSync(source: String) {
+        val app = bound(source)
         // AnkiDroid rate-limits this to once per 5 minutes on its side too.
-        context.sendBroadcast(Intent(FlashCards.SYNC_ACTION))
         context.sendBroadcast(Intent(FlashCards.SYNC_ACTION).setPackage(app.packageName))
     }
 
