@@ -136,8 +136,7 @@ class SyncEngine(
                 prefs.setLastRev(rev)
                 prefs.setLastGarminSyncMs(clock())
             }
-            _ui.value = UiState(busy = false, lastPush = result, skipped = skipped,
-                lastApplied = _ui.value.lastApplied)
+            _ui.value = _ui.value.copy(busy = false, lastPush = result, skipped = skipped)
             result is PushStatus.Done
         } catch (_: ProviderChanged) {
             false
@@ -151,8 +150,15 @@ class SyncEngine(
     suspend fun applyAnswers(a: WatchMessage.Answers) {
         val s = prefs.snapshot()
         val rows = a.ans + a.act
-        // An old, unbound CID cannot prove its collection, even on a duplicate batch ID.
-        if (rows.any { !BOUND_CID.matches(it.getOrNull(0) as? String ?: "") }) {
+        // Legacy rows use nid:ord and retain their old selected-app behavior. Reject
+        // malformed IDs before acknowledging duplicate delivery.
+        if (rows.any { row ->
+                val cid = row.getOrNull(0) as? String ?: return@any true
+                val nid = asLong(row.getOrNull(1)) ?: return@any true
+                val ord = asInt(row.getOrNull(2)) ?: return@any true
+                !BOUND_CID.matches(cid) && cid != legacyCardId(nid, ord)
+            }
+        ) {
             return
         }
         if (a.batch == s.lastAppliedBatch) {
@@ -171,9 +177,11 @@ class SyncEngine(
             val nid = asLong(row.getOrNull(1))
             val ord = asInt(row.getOrNull(2))
             if (source == null || nid == null || ord == null ||
-                row.getOrNull(0) != cardId(source, nid, ord)
+                (row.getOrNull(0) != cardId(source, nid, ord) &&
+                    row.getOrNull(0) != legacyCardId(nid, ord))
             ) {
                 // A different collection (or an unidentified row) is not a stale card.
+                markReplayBlocked(row)
                 prefs.recordReplays(answersApplied, epochDay())
                 prefs.setPartialBatch(a.batch, i)
                 return
@@ -195,6 +203,9 @@ class SyncEngine(
                 stale++
             } else {
                 // Not acknowledged, so the watch keeps the batch and resends it (SCHEMA.md §3).
+                if (result.exceptionOrNull() is ProviderChanged || anki.sourceId() != source) {
+                    markReplayBlocked(row)
+                }
                 prefs.recordReplays(answersApplied, epochDay())
                 prefs.setPartialBatch(a.batch, i)
                 return
@@ -205,7 +216,7 @@ class SyncEngine(
         prefs.setLastAppliedBatch(a.batch)
         // A reinstalled watch app starts its batch ids over: never skip rows of a new batch.
         if (s.partialBatch != 0) prefs.setPartialBatch(batch = 0, rows = 0)
-        _ui.value = _ui.value.copy(lastApplied = applied to stale)
+        _ui.value = _ui.value.copy(lastApplied = applied to stale, replayBlock = null)
         sendAck(a.batch, applied, stale)
 
         pushState() // hand the watch a fresh queue right away
@@ -216,6 +227,21 @@ class SyncEngine(
                 prefs.setLastAnkiSyncMs(now)
             }
         }
+    }
+
+    /** Identify the matching installed app from public package metadata, never its collection. */
+    private fun markReplayBlocked(row: List<Any?>) {
+        val cid = row.getOrNull(0)
+        val nid = asLong(row.getOrNull(1))
+        val ord = asInt(row.getOrNull(2))
+        val label = if (nid != null && ord != null) {
+            runCatching {
+                anki.sourceLabels().entries.firstOrNull { (source, _) -> cardId(source, nid, ord) == cid }?.value
+            }.getOrNull()
+        } else {
+            null
+        }
+        _ui.value = _ui.value.copy(replayBlock = label?.let { ReplayBlock.WaitingFor(it) } ?: ReplayBlock.UnknownOrigin)
     }
 
     private fun applyAnswer(source: String, row: List<Any?>): Boolean {
@@ -260,6 +286,8 @@ class SyncEngine(
         // Fixed-size 128-bit SHA-256 prefix, Base64URL without padding. A legacy nid:ord
         // cannot match it; the watch never interprets the opaque CID.
         val BOUND_CID = Regex("[A-Za-z0-9_-]{22}")
+
+        fun legacyCardId(nid: Long, ord: Int): String = "$nid:$ord"
 
         fun cardId(source: String, nid: Long, ord: Int): String {
             val full = MessageDigest.getInstance("SHA-256")

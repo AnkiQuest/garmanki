@@ -41,6 +41,8 @@
     <string name="open_ankidroid">Open %1$s</string>
 
     <string name="answers_applied">Applied %1$d answers from the watch (%2$d stale)</string>
+    <string name="answers_waiting_app">Watch reviews are waiting for %1$s. Choose that app to finish syncing.</string>
+    <string name="answers_waiting_original">Watch reviews are waiting for their original flashcard app. Restore or choose it to finish syncing.</string>
 
     <string name="controls_section">Watch controls</string>
     <string name="controls_save">Save mapping</string>

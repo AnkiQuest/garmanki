@@ -71,8 +71,12 @@ Watch app UUID: `b1b0cef8a5b246af9c8ea2951c2d6bba`.
   NOT ack a batch it could not finish because the flashcard app does not
   respond or the selected app does not match the row's `cid`: the watch
   keeps the rows and resends the same batch, and the companion continues
-  after the rows it already handled. A legacy `noteId:ord` CID cannot
-  prove its origin; leave that batch queued rather than guessing.
+  after the rows it already handled. The phone shows the originating
+  app if its installed package and signing lineage can be identified;
+  otherwise it shows that the original app is unavailable. Neither case
+  discards or acknowledges the pending answers. Legacy `noteId:ord` CIDs
+  retain their historical selected-app behavior; the companion accepts
+  the legacy form only when it exactly matches that row’s note and ordinal.
 
 ## §4 Messages, phone → watch
 

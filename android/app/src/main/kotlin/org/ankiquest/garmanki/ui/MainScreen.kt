@@ -73,6 +73,7 @@ import org.ankiquest.garmanki.anki.FlashcardApp
 import org.ankiquest.garmanki.anki.FlashcardAppState
 import org.ankiquest.garmanki.ciq.CiqState
 import org.ankiquest.garmanki.ciq.PushStatus
+import org.ankiquest.garmanki.sync.SyncEngine
 import org.ankiquest.garmanki.ciq.WatchDevice
 import org.ankiquest.garmanki.data.Settings
 import org.ankiquest.garmanki.data.SettingsStore
@@ -160,6 +161,16 @@ private fun HomeScreen(app: App, navController: NavHostController) {
                     label = stringResource(R.string.controls_section),
                     onClick = { navController.navigate(ROUTE_SHORTCUTS) },
                 )
+            }
+
+            engineUi.replayBlock?.let { block ->
+                item {
+                    val message = when (block) {
+                        is SyncEngine.ReplayBlock.WaitingFor -> stringResource(R.string.answers_waiting_app, block.label)
+                        SyncEngine.ReplayBlock.UnknownOrigin -> stringResource(R.string.answers_waiting_original)
+                    }
+                    LogLine(message, MaterialTheme.colorScheme.error)
+                }
             }
 
             if (ankiPermitted) {
