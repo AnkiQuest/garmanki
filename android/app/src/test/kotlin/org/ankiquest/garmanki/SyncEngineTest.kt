@@ -31,6 +31,7 @@ private class FakeAnki : AnkiBridge {
 
     // Two selectable providers deliberately expose identical deck/note/card IDs.
     var source = "A"
+    var sourceLabels = mapOf("A" to "App A", "B" to "App B")
     val answerSources = mutableListOf<String>()
     val tagSources = mutableListOf<String>()
     var afterAnswer: (() -> Unit)? = null
@@ -41,6 +42,7 @@ private class FakeAnki : AnkiBridge {
     var answersUntilGone = Int.MAX_VALUE
 
     override fun sourceId() = source
+    override fun sourceLabels() = sourceLabels
     private fun checkSource(expected: String) {
         if (source != expected) {
             throw ProviderChanged()
@@ -239,19 +241,81 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `legacy rows stay queued without an identified provider`() = runTest {
+    fun `legacy rows apply once to the currently selected app`() = runTest {
+        val anki = FakeAnki().apply { source = "B" }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        val legacy = WatchMessage.Answers(
+            5, ans = listOf(listOf("100:0", "100", 0, 3, 4000, 0)),
+            act = listOf(listOf("100:0", "100", 0, "flag")),
+        )
+
+        engine.applyAnswers(legacy)
+        engine.applyAnswers(legacy)
+
+        assertEquals(listOf("B"), anki.answerSources)
+        assertEquals(listOf("B"), anki.tagSources)
+        assertEquals(2, ciq.sent.size)
+        assertEquals(0, ciq.sent.last()["applied"])
+        assertEquals(5, prefs.settings.lastAppliedBatch)
+    }
+
+    @Test
+    fun `malformed legacy identity cannot be replayed`() = runTest {
+        val anki = FakeAnki()
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this)
+        engine.applyAnswers(WatchMessage.Answers(
+            5, ans = listOf(listOf("100:1", "100", 0, 3, 4000, 0)),
+            act = emptyList(),
+        ))
+
+        assertTrue(anki.answered.isEmpty())
+        assertTrue(ciq.sent.isEmpty())
+        assertEquals(0, prefs.settings.lastAppliedBatch)
+    }
+
+    @Test
+    fun `mismatch identifies the waiting app without acknowledging`() = runTest {
         val anki = FakeAnki()
         val ciq = FakeCiq()
         val prefs = FakePrefs()
         val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        val pending = answers(5)
+        anki.source = "B"
 
-        engine.applyAnswers(WatchMessage.Answers(
-            5, ans = listOf(listOf("100:0", "100", 0, 3, 4000, 0)),
-            act = listOf(listOf("100:0", "100", 0, "flag")),
-        ))
+        engine.applyAnswers(pending)
 
+        assertEquals(SyncEngine.ReplayBlock.WaitingFor("App A"), engine.ui.value.replayBlock)
         assertTrue(anki.answered.isEmpty())
-        assertTrue(anki.tags.isEmpty())
+        assertTrue(ciq.sent.isEmpty())
+
+        // A state push unrelated to replay must not hide the warning.
+        assertTrue(engine.pushState())
+        assertEquals(SyncEngine.ReplayBlock.WaitingFor("App A"), engine.ui.value.replayBlock)
+
+        anki.source = "A"
+        engine.applyAnswers(pending)
+        assertEquals(null, engine.ui.value.replayBlock)
+        assertTrue(anki.answered.isNotEmpty())
+    }
+
+    @Test
+    fun `uninstalled origin remains pending with an explicit warning`() = runTest {
+        val anki = FakeAnki().apply {
+            source = "B"
+            sourceLabels = mapOf("B" to "App B")
+        }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this)
+
+        engine.applyAnswers(answers(5))
+
+        assertEquals(SyncEngine.ReplayBlock.UnknownOrigin, engine.ui.value.replayBlock)
+        assertTrue(anki.answered.isEmpty())
         assertTrue(ciq.sent.isEmpty())
         assertEquals(0, prefs.settings.lastAppliedBatch)
     }

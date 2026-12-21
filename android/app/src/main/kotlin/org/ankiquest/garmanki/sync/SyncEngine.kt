@@ -36,11 +36,17 @@ class SyncEngine(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
+    sealed interface ReplayBlock {
+        data class WaitingFor(val label: String) : ReplayBlock
+        data object UnknownOrigin : ReplayBlock
+    }
+
     data class UiState(
         val busy: Boolean = false,
         val lastPush: PushStatus? = null,
         val skipped: Int = 0,
         val lastApplied: Pair<Int, Int>? = null, // applied to stale
+        val replayBlock: ReplayBlock? = null,
     )
 
     private val _ui = MutableStateFlow(UiState())

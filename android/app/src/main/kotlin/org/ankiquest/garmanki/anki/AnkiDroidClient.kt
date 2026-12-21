@@ -34,6 +34,7 @@ class ProviderChanged : IllegalStateException("Flashcard app changed")
 /** Seam for SyncEngine tests — AnkiDroidClient is the real implementation. */
 interface AnkiBridge {
     fun sourceId(): String?
+    fun sourceLabels(): Map<String, String>
     fun available(): Boolean
     fun hasPermission(): Boolean
 
@@ -83,6 +84,11 @@ class AnkiDroidClient(private val context: Context) : AnkiBridge {
     }
 
     override fun sourceId(): String? = current()?.let(::identity)
+
+    /** Local package metadata for the phone UI only; not permission to read or write. */
+    override fun sourceLabels(): Map<String, String> = FlashcardApp.entries.mapNotNull { app ->
+        identity(app)?.let { it to installed.label(app) }
+    }.toMap()
 
     /** Resolve once per call, then use only that app's URI. Never fall back for bound work. */
     private fun bound(source: String): FlashcardApp {
