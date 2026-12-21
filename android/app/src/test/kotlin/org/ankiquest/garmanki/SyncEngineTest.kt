@@ -28,6 +28,12 @@ private class FakeAnki : AnkiBridge {
     var syncRequests = 0
     var failAnswers = false
 
+    // Two selectable providers deliberately expose identical deck/note/card IDs.
+    var source = "A"
+    val answerSources = mutableListOf<String>()
+    val tagSources = mutableListOf<String>()
+    var afterAnswer: (() -> Unit)? = null
+
     /** Answers it saves before the app stops responding, as when its permission is revoked. */
     var answersUntilGone = Int.MAX_VALUE
 
@@ -43,6 +49,8 @@ private class FakeAnki : AnkiBridge {
         if (answersUntilGone == 0) throw SecurityException("permission revoked")
         answersUntilGone--
         answered.add(Triple(noteId, ord, ease))
+        answerSources.add(source)
+        afterAnswer?.invoke()
         return true
     }
     override fun suspendCard(noteId: Long, ord: Int): Boolean {
@@ -52,7 +60,9 @@ private class FakeAnki : AnkiBridge {
         buried.add(noteId to ord); return true
     }
     override fun addTag(noteId: Long, tag: String): Boolean {
-        tags.add(noteId to tag); return true
+        tags.add(noteId to tag)
+        tagSources.add(source)
+        return true
     }
     override fun requestSync() { syncRequests++ }
 }
@@ -110,6 +120,88 @@ class SyncEngineTest {
         ans = listOf(listOf("100:0", "100", 0, 3, 4000, 1_700_000_000)),
         act = listOf(listOf("100:0", "100", 0, "flag")),
     )
+
+    // The watch sends the same opaque CID, note ID and ordinal it received.
+    private fun sentCard(ciq: FakeCiq): List<*> =
+        ((ciq.pushes.last().first.first()["cards"] as List<*>).first() as List<*>)
+
+    private fun answersForCard(card: List<*>, batch: Int) = WatchMessage.Answers(
+        batch = batch,
+        ans = listOf(listOf(card[0], card[1], card[2], 3, 4000, 0)),
+        act = listOf(listOf(card[0], card[1], card[2], "flag")),
+    )
+
+    @Test
+    fun `old watch rows stay with their provider after restart and provider switch`() = runTest {
+        val anki = FakeAnki()
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val original = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        assertTrue(original.pushState())
+        val pending = answersForCard(sentCard(ciq), batch = 5)
+
+        // The watch's frozen batch still contains A's card while the phone now selects B.
+        anki.source = "B"
+        val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        assertTrue(restarted.pushState())
+        restarted.applyAnswers(pending)
+
+        assertTrue(anki.answered.isEmpty())
+        assertTrue(anki.tags.isEmpty())
+        assertTrue(ciq.sent.none { it["ok"] == true })
+        assertEquals(0, prefs.settings.lastAppliedBatch)
+
+        anki.source = "A"
+        restarted.applyAnswers(pending)
+        assertEquals(listOf("A"), anki.answerSources)
+        assertEquals(listOf("A"), anki.tagSources)
+        assertEquals(5, prefs.settings.lastAppliedBatch)
+        assertEquals(1, ciq.sent.count { it["ok"] == true })
+    }
+
+    @Test
+    fun `provider change mid batch leaves later rows queued`() = runTest {
+        val anki = FakeAnki()
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        assertTrue(engine.pushState())
+        val pending = answersForCard(sentCard(ciq), batch = 5)
+        anki.afterAnswer = { anki.source = "B" }
+
+        engine.applyAnswers(pending)
+
+        assertEquals(listOf("A"), anki.answerSources)
+        assertTrue(anki.tagSources.isEmpty())
+        assertTrue(ciq.sent.none { it["ok"] == true })
+        assertEquals(0, prefs.settings.lastAppliedBatch)
+        assertEquals(1, prefs.settings.partialRows)
+
+        anki.source = "A"
+        anki.afterAnswer = null
+        engine.applyAnswers(pending)
+        assertEquals(listOf("A"), anki.answerSources)
+        assertEquals(listOf("A"), anki.tagSources)
+        assertEquals(5, prefs.settings.lastAppliedBatch)
+        assertEquals(1, ciq.sent.count { it["ok"] == true })
+    }
+
+    @Test
+    fun `card identity distinguishes equal note IDs from different providers`() = runTest {
+        val anki = FakeAnki()
+        val ciq = FakeCiq()
+        val engine = SyncEngine(anki, ciq, FakePrefs(), this, clock = { 1_000_000L })
+        assertTrue(engine.pushState())
+        val cardA = sentCard(ciq)
+
+        anki.source = "B"
+        assertTrue(engine.pushState())
+        val cardB = sentCard(ciq)
+
+        assertEquals(cardA[1], cardB[1])
+        assertEquals(cardA[2], cardB[2])
+        assertTrue(cardA[0] != cardB[0])
+    }
 
     @Test
     fun `applies a batch, acks, records replays, pushes fresh state`() = runTest {
