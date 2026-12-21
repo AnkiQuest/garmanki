@@ -33,6 +33,8 @@ private class FakeAnki : AnkiBridge {
     val answerSources = mutableListOf<String>()
     val tagSources = mutableListOf<String>()
     var afterAnswer: (() -> Unit)? = null
+    var afterDeckRead: (() -> Unit)? = null
+    var afterSuspend: (() -> Unit)? = null
 
     /** Answers it saves before the app stops responding, as when its permission is revoked. */
     var answersUntilGone = Int.MAX_VALUE
@@ -40,7 +42,11 @@ private class FakeAnki : AnkiBridge {
     override fun available() = true
     override fun hasPermission() = true
     override fun reachable() = answersUntilGone > 0
-    override fun listDecks() = listOf(AnkiDeck(1L, "Deck", 1, 1, 1, false))
+    override fun listDecks(): List<AnkiDeck> {
+        val decks = listOf(AnkiDeck(1L, "Deck", 1, 1, 1, false))
+        afterDeckRead?.invoke()
+        return decks
+    }
     override fun dueCards(deckId: Long, limit: Int) =
         listOf(DueCard(100L, 0, 4, listOf("<1 min", "10 min", "3 d", "4 d")))
     override fun cardQA(noteId: Long, ord: Int) = CardQA("<b>front</b>", "back")
@@ -54,7 +60,9 @@ private class FakeAnki : AnkiBridge {
         return true
     }
     override fun suspendCard(noteId: Long, ord: Int): Boolean {
-        suspended.add(noteId to ord); return true
+        suspended.add(noteId to ord)
+        afterSuspend?.invoke()
+        return true
     }
     override fun buryCard(noteId: Long, ord: Int): Boolean {
         buried.add(noteId to ord); return true
@@ -201,6 +209,59 @@ class SyncEngineTest {
         assertEquals(cardA[1], cardB[1])
         assertEquals(cardA[2], cardB[2])
         assertTrue(cardA[0] != cardB[0])
+    }
+
+    @Test
+    fun `legacy rows stay queued without an identified provider`() = runTest {
+        val anki = FakeAnki()
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+
+        engine.applyAnswers(WatchMessage.Answers(
+            5, ans = listOf(listOf("100:0", "100", 0, 3, 4000, 0)),
+            act = listOf(listOf("100:0", "100", 0, "flag")),
+        ))
+
+        assertTrue(anki.answered.isEmpty())
+        assertTrue(anki.tags.isEmpty())
+        assertTrue(ciq.sent.isEmpty())
+        assertEquals(0, prefs.settings.lastAppliedBatch)
+    }
+
+    @Test
+    fun `provider change while building state aborts the push`() = runTest {
+        val anki = FakeAnki().apply { afterDeckRead = { source = "B" } }
+        val ciq = FakeCiq()
+        val engine = SyncEngine(anki, ciq, FakePrefs(), this, clock = { 1_000_000L })
+
+        assertEquals(false, engine.pushState())
+        assertTrue(ciq.pushes.isEmpty())
+    }
+
+    @Test
+    fun `provider change during soft delete cannot tag the other provider`() = runTest {
+        val anki = FakeAnki()
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        assertTrue(engine.pushState())
+        val card = sentCard(ciq)
+        val pending = WatchMessage.Answers(5, emptyList(), listOf(listOf(card[0], card[1], card[2], "del")))
+        anki.afterSuspend = { anki.source = "B" }
+
+        engine.applyAnswers(pending)
+
+        assertEquals(listOf(100L to 0), anki.suspended)
+        assertTrue(anki.tags.isEmpty())
+        assertTrue(ciq.sent.isEmpty())
+        assertEquals(0, prefs.settings.lastAppliedBatch)
+
+        anki.source = "A"
+        anki.afterSuspend = null
+        engine.applyAnswers(pending)
+        assertEquals(listOf("A"), anki.tagSources)
+        assertEquals(5, prefs.settings.lastAppliedBatch)
     }
 
     @Test
