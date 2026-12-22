@@ -707,4 +707,114 @@ class SyncEngineTest {
         val second = ciq.pushes[1].first[0]["cfg"] as Map<*, *>
         assertEquals(SettingsStore.TICK_WORD, second["tm"])
     }
+    @Test
+    fun `a stale send confirmation must not retry a replacement batch`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+
+        engine.applyAnswers(answers(6))
+        anki.answersUntilGone = Int.MAX_VALUE
+        assertEquals(false, engine.sendWaiting(shown))
+        assertTrue(anki.answered.isEmpty())
+        assertEquals(6, engine.waiting()!!.batch)
+    }
+
+    @Test
+    fun `a stale send confirmation must not authorize a switch away from a newer wait`() = runTest {
+        val anki = FakeAnki().apply {
+            answersUntilGone = 0
+            sourceLabels = mapOf("A" to "App A", "B" to "App B", "C" to "App C")
+        }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+        engine.applyAnswers(WatchMessage.Answers(6, listOf(listOf(CID_300_C, "300", 0, 3, 4000, 0)), emptyList()))
+        assertEquals("C", engine.waiting()!!.source)
+        assertEquals(false, engine.sendWaiting(shown))
+        assertTrue(ciq.sent.isEmpty())
+    }
+
+    @Test
+    fun `a stale send must not retry changed rows with the same batch number`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val ciq = FakeCiq()
+        val engine = SyncEngine(anki, ciq, FakePrefs(), this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+        engine.applyAnswers(WatchMessage.Answers(5, listOf(listOf(CID_200, "200", 0, 1, 4000, 0)), emptyList()))
+        anki.answersUntilGone = Int.MAX_VALUE
+
+        assertEquals(false, engine.sendWaiting(shown))
+        assertTrue(anki.answered.isEmpty())
+        assertEquals(5, engine.waiting()!!.batch)
+    }
+
+    @Test
+    fun `a repeated discard after restart is no longer a valid confirmation`() = runTest {
+        val anki = FakeAnki().apply { source = "B" }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        SyncEngine(anki, ciq, prefs, this).applyAnswers(answers(5))
+        val engine = SyncEngine(anki, ciq, prefs, this)
+        val shown = engine.waiting()!!
+        assertTrue(engine.discardWaiting(shown))
+
+        assertEquals(false, engine.discardWaiting(shown))
+        assertTrue(ciq.sent.isEmpty())
+    }
+
+
+    @Test
+    fun `stale confirmations cannot invoke the provider switch callback`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val engine = SyncEngine(anki, FakeCiq(), FakePrefs(), this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+        engine.applyAnswers(answers(6))
+        var choices = 0
+        assertEquals(false, engine.sendWaiting(shown) { choices++; true })
+        assertEquals(false, engine.discardWaiting(shown) { choices++; true })
+        assertEquals(0, choices)
+        assertEquals(6, engine.waiting()!!.batch)
+    }
+
+    @Test
+    fun `failed discard switch leaves the exact pending batch intact`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+        assertEquals(false, engine.discardWaiting(shown) { false })
+        assertEquals(shown, engine.waiting())
+        assertEquals(false, prefs.settings.partialDiscarded)
+        assertTrue(ciq.sent.isEmpty())
+    }
+
+    @Test
+    fun `valid send confirms the old app before invoking the switch callback`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val engine = SyncEngine(anki, FakeCiq(), FakePrefs(), this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+        var choices = 0
+        assertEquals(false, engine.sendWaiting(shown) { choices++; true })
+        assertEquals(0, choices)
+        anki.answersUntilGone = Int.MAX_VALUE
+        assertTrue(engine.sendWaiting(shown) {
+            assertEquals(listOf("A"), anki.answerSources)
+            choices++
+            anki.source = "B"
+            true
+        })
+        assertEquals(1, choices)
+        assertEquals("B", anki.source)
+    }
 }

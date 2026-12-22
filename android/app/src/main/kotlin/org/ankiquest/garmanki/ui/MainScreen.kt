@@ -158,18 +158,18 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             onKeep = {
                 question = null
                 scope.launch {
-                    if (app.engine.sendWaiting(asked.waiting)) {
-                        choose(asked.choice)
-                    } else {
+                    if (!app.engine.sendWaiting(asked.waiting) { choose(asked.choice) }) {
                         Toast.makeText(context, notSent, Toast.LENGTH_LONG).show()
                     }
                 }
             },
             onDiscard = {
                 question = null
-                // Switch first: the selected app's own reviews are never dropped.
-                if (choose(asked.choice)) {
-                    app.appScope.launch { app.engine.discardWaiting(asked.waiting) }
+                scope.launch {
+                    // Verify the exact confirmation before choosing another app.
+                    if (!app.engine.discardWaiting(asked.waiting) { choose(asked.choice) }) {
+                        Toast.makeText(context, notSent, Toast.LENGTH_LONG).show()
+                    }
                 }
             },
             onDismiss = { question = null },

@@ -169,10 +169,21 @@ class SyncEngine(
     /** The reviews that wait for the selected app: choosing another one must ask first (SCHEMA.md §3). */
     suspend fun waitingForSelected(): Waiting? = waiting()?.takeIf { it.source != null && it.source == anki.sourceId() }
 
-    /** Replays the waiting batch to the selected app now. Returns whether nothing waits for the [shown] app any more. */
-    suspend fun sendWaiting(shown: Waiting): Boolean {
-        heldBatch?.let { applyAnswers(it) }
-        return waiting()?.source != shown.source
+    /**
+     * Replays only the exact batch the user confirmed, then switches while
+     * replayLock still excludes another incoming batch.
+     */
+    suspend fun sendWaiting(shown: Waiting, choose: () -> Boolean = { true }): Boolean = replayLock.withLock {
+        if (waiting() != shown || shown.source == null || shown.source != anki.sourceId()) {
+            return@withLock false
+        }
+        val batch = heldBatch ?: return@withLock false
+        if (batch.batch != shown.batch || digestOf(batch) != shown.digest) {
+            return@withLock false
+        }
+        replay(batch)
+        if (waiting()?.source == shown.source) return@withLock false
+        choose()
     }
 
     /**
@@ -180,11 +191,18 @@ class SyncEngine(
      * by now. If the batch is no longer at hand, this happens when the watch
      * resends it. Returns whether they were given up.
      */
-    suspend fun discardWaiting(shown: Waiting): Boolean = replayLock.withLock {
+    suspend fun discardWaiting(shown: Waiting, choose: () -> Boolean = { true }): Boolean = replayLock.withLock {
         val s = prefs.snapshot()
-        if (s.partialBatch == 0 || waitingOf(s) != shown) {
+        if (s.partialBatch == 0 || s.partialDiscarded || waitingOf(s) != shown) {
             return@withLock false
         }
+        // Verify before changing the selected app. Discard must not drop rows
+        // for the newly selected app, and a failed switch leaves reviews intact.
+        val batch = heldBatch
+        if (batch != null && (batch.batch != shown.batch || digestOf(batch) != shown.digest)) {
+            return@withLock false
+        }
+        if (!choose()) return@withLock false
         prefs.discardPartialBatch()
         _ui.value = _ui.value.copy(replayBlock = null)
         heldBatch?.let { replay(it) }
