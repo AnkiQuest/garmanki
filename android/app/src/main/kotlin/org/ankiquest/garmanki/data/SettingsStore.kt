@@ -36,7 +36,9 @@ data class Settings(
     val partialRows: Int = 0,
     /** Identity of the app the cut-short batch waits for; null once that app is uninstalled. */
     val partialSource: String? = null,
-    /** The user gave up the cut-short batch's rows that are not for the selected app. */
+    /** Digest of the cut-short batch's rows: a reinstalled watch app reuses batch ids. */
+    val partialDigest: String? = null,
+    /** The user gave up the cut-short batch's rows for [partialSource]. */
     val partialDiscarded: Boolean = false,
     /** App appearance, SettingsStore.THEME_*: "system" (dynamic/slate) or "eink". */
     val themeMode: String = SettingsStore.THEME_SYSTEM,
@@ -47,7 +49,7 @@ interface SyncPrefs {
     suspend fun snapshot(): Settings
     suspend fun setLastRev(rev: Int)
     suspend fun setLastAppliedBatch(batch: Int)
-    suspend fun setPartialBatch(batch: Int, rows: Int, source: String?)
+    suspend fun setPartialBatch(batch: Int, rows: Int, source: String?, digest: String)
     suspend fun discardPartialBatch()
     suspend fun clearPartialBatch()
     suspend fun recordReplays(count: Int, epochDay: Long)
@@ -67,6 +69,7 @@ class SettingsStore(private val context: Context) : SyncPrefs {
         val partialBatch = intPreferencesKey("partialBatch")
         val partialRows = intPreferencesKey("partialRows")
         val partialSource = stringPreferencesKey("partialSource")
+        val partialDigest = stringPreferencesKey("partialDigest")
         val partialDiscarded = booleanPreferencesKey("partialDiscarded")
         val replayLog = stringPreferencesKey("replayLog")
         val lastAnkiSyncMs = longPreferencesKey("lastAnkiSyncMs")
@@ -91,6 +94,7 @@ class SettingsStore(private val context: Context) : SyncPrefs {
             partialBatch = p[Keys.partialBatch] ?: 0,
             partialRows = p[Keys.partialRows] ?: 0,
             partialSource = p[Keys.partialSource],
+            partialDigest = p[Keys.partialDigest],
             partialDiscarded = p[Keys.partialDiscarded] ?: false,
             replayLog = decodeLog(p[Keys.replayLog]),
             lastAnkiSyncMs = p[Keys.lastAnkiSyncMs] ?: 0L,
@@ -121,14 +125,15 @@ class SettingsStore(private val context: Context) : SyncPrefs {
         context.dataStore.edit { it[Keys.lastAppliedBatch] = batch }
     }
 
-    override suspend fun setPartialBatch(batch: Int, rows: Int, source: String?) {
+    override suspend fun setPartialBatch(batch: Int, rows: Int, source: String?, digest: String) {
         context.dataStore.edit {
-            // Giving up one batch says nothing about the next one.
-            if (it[Keys.partialBatch] != batch) {
+            // Giving up one app's rows of one batch says nothing about any others.
+            if (it[Keys.partialBatch] != batch || it[Keys.partialDigest] != digest || it[Keys.partialSource] != source) {
                 it.remove(Keys.partialDiscarded)
             }
             it[Keys.partialBatch] = batch
             it[Keys.partialRows] = rows
+            it[Keys.partialDigest] = digest
             if (source == null) {
                 it.remove(Keys.partialSource)
             } else {
@@ -146,6 +151,7 @@ class SettingsStore(private val context: Context) : SyncPrefs {
             it.remove(Keys.partialBatch)
             it.remove(Keys.partialRows)
             it.remove(Keys.partialSource)
+            it.remove(Keys.partialDigest)
             it.remove(Keys.partialDiscarded)
         }
     }

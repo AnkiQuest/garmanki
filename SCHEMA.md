@@ -77,10 +77,14 @@ Watch app UUID: `b1b0cef8a5b246af9c8ea2951c2d6bba`.
   discards or acknowledges the pending answers by itself. Choosing another
   app while a batch waits for the selected one asks first: send it now, or
   discard it. The warning offers the same discard, also for an uninstalled
-  app. A discard covers that batch only: its rows for other apps count as
-  `stale`, the selected app's rows are applied, and the batch is acked. Legacy `noteId:ord` CIDs
-  retain their historical selected-app behavior; the companion accepts
-  the legacy form only when it exactly matches that row’s note and ordinal.
+  app. A discard covers only what the question was about: the rows of that
+  batch, identified by its id and content, that wait for the app it named.
+  They count as `stale`. The selected app's rows are applied, and rows for
+  a third app make the batch wait again. If another batch waits by the time
+  the user confirms, nothing is discarded. Legacy `noteId:ord` CIDs
+  retain their historical selected-app behavior, in a discarded batch too;
+  the companion accepts the legacy form only when it exactly matches that
+  row’s note and ordinal.
 
 ## §4 Messages, phone → watch
 

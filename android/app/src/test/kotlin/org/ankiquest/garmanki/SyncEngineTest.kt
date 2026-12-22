@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -130,17 +132,21 @@ private class FakePrefs(
     override suspend fun setLastAppliedBatch(batch: Int) {
         settings = settings.copy(lastAppliedBatch = batch)
     }
-    override suspend fun setPartialBatch(batch: Int, rows: Int, source: String?) {
-        val discarded = settings.partialDiscarded && settings.partialBatch == batch
+    override suspend fun setPartialBatch(batch: Int, rows: Int, source: String?, digest: String) {
+        val discarded = settings.partialDiscarded && settings.partialBatch == batch &&
+            settings.partialSource == source && settings.partialDigest == digest
         settings = settings.copy(
-            partialBatch = batch, partialRows = rows, partialSource = source, partialDiscarded = discarded,
+            partialBatch = batch, partialRows = rows, partialSource = source, partialDigest = digest,
+            partialDiscarded = discarded,
         )
     }
     override suspend fun discardPartialBatch() {
         settings = settings.copy(partialDiscarded = true)
     }
     override suspend fun clearPartialBatch() {
-        settings = settings.copy(partialBatch = 0, partialRows = 0, partialSource = null, partialDiscarded = false)
+        settings = settings.copy(
+            partialBatch = 0, partialRows = 0, partialSource = null, partialDigest = null, partialDiscarded = false,
+        )
     }
     override suspend fun recordReplays(count: Int, epochDay: Long) {
         if (count > 0) replays.add(count to epochDay)
@@ -155,10 +161,11 @@ private class FakePrefs(
 
 class SyncEngineTest {
 
-    // SHA-256 prefix of "A:100:0" and "A:200:0", in Base64URL.
+    // SHA-256 prefix of "A:100:0", "A:200:0" and "C:300:0", in Base64URL.
     private companion object {
         const val CID_100 = "FHDXy1dErHgsuWV10z_JmQ"
         const val CID_200 = "pnI2YHaW7xXRnCt09JnCgA"
+        const val CID_300_C = "yQqj4cmnyyXYGnQDt_s1ZQ"
     }
 
     private fun answers(batch: Int) = WatchMessage.Answers(
@@ -335,20 +342,20 @@ class SyncEngineTest {
         val ciq = FakeCiq()
         val prefs = FakePrefs()
         val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
-        assertEquals(false, engine.waitsForSelected())
+        assertNull(engine.waitingForSelected())
 
         engine.applyAnswers(answers(5))
-        assertTrue(engine.waitsForSelected())
+        val shown = engine.waitingForSelected()!!
         // The app still does not respond: nothing is lost and the question stays.
-        assertEquals(false, engine.sendWaiting())
-        assertTrue(engine.waitsForSelected())
+        assertEquals(false, engine.sendWaiting(shown))
+        assertNotNull(engine.waitingForSelected())
         assertTrue(ciq.sent.isEmpty())
 
         anki.answersUntilGone = Int.MAX_VALUE
-        assertTrue(engine.sendWaiting())
+        assertTrue(engine.sendWaiting(shown))
         assertEquals(listOf("A"), anki.answerSources)
         assertEquals(5, ciq.sent.single()["batch"])
-        assertEquals(false, engine.waitsForSelected())
+        assertNull(engine.waitingForSelected())
     }
 
     @Test
@@ -358,10 +365,11 @@ class SyncEngineTest {
         val prefs = FakePrefs()
         val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
         engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
 
         anki.source = "B"
         anki.answersUntilGone = Int.MAX_VALUE
-        engine.discardWaiting()
+        assertTrue(engine.discardWaiting(shown))
 
         assertTrue(anki.answered.isEmpty())
         assertTrue(anki.tags.isEmpty())
@@ -393,7 +401,7 @@ class SyncEngineTest {
         assertTrue(anki.answered.isEmpty())
 
         val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
-        restarted.discardWaiting()
+        assertTrue(restarted.discardWaiting(restarted.waiting()!!))
         assertTrue(ciq.sent.isEmpty())
         restarted.applyAnswers(mixed)
 
@@ -409,8 +417,8 @@ class SyncEngineTest {
         val prefs = FakePrefs()
         val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
         engine.applyAnswers(answers(5))
-        assertEquals(false, engine.waitsForSelected())
-        engine.discardWaiting()
+        assertNull(engine.waitingForSelected())
+        assertTrue(engine.discardWaiting(engine.waiting()!!))
 
         engine.applyAnswers(answers(6))
 
@@ -418,6 +426,96 @@ class SyncEngineTest {
         assertEquals(1, ciq.sent.size)
         assertEquals(5, prefs.settings.lastAppliedBatch)
         assertTrue(anki.answered.isEmpty())
+    }
+
+    // CID_100 belongs to A. The other rows name no app, or belong to C.
+    private fun mixed(vararg rest: List<Any?>) = WatchMessage.Answers(
+        5, ans = listOf(listOf<Any?>(CID_100, "100", 0, 3, 4000, 0)) + rest, act = emptyList(),
+    )
+
+    @Test
+    fun `a discard still applies legacy rows to the selected app`() = runTest {
+        val anki = FakeAnki().apply { source = "B" }
+        val ciq = FakeCiq()
+        val engine = SyncEngine(anki, ciq, FakePrefs(), this, clock = { 1_000_000L })
+        engine.applyAnswers(mixed(listOf("300:1", "300", 1, 2, 4000, 0)))
+        assertTrue(anki.answered.isEmpty())
+
+        assertTrue(engine.discardWaiting(engine.waiting()!!))
+
+        assertEquals(listOf(Triple(300L, 1, 2)), anki.answered)
+        assertEquals(listOf("B"), anki.answerSources)
+        assertEquals(1, ciq.sent.single()["applied"])
+        assertEquals(1, ciq.sent.single()["stale"])
+    }
+
+    @Test
+    fun `a discard covers only the app it named`() = runTest {
+        val anki = FakeAnki().apply {
+            source = "B"
+            sourceLabels = mapOf("A" to "App A", "B" to "App B", "C" to "App C")
+        }
+        val ciq = FakeCiq()
+        val engine = SyncEngine(anki, ciq, FakePrefs(), this, clock = { 1_000_000L })
+        engine.applyAnswers(mixed(listOf(CID_300_C, "300", 0, 2, 4000, 0)))
+
+        assertTrue(engine.discardWaiting(engine.waiting()!!))
+
+        assertTrue(ciq.sent.isEmpty())
+        assertEquals(SyncEngine.ReplayBlock.WaitingFor("App C"), engine.ui.value.replayBlock)
+        assertEquals("C", engine.waiting()!!.source)
+
+        anki.source = "C"
+        assertTrue(engine.sendWaiting(engine.waiting()!!))
+        assertEquals(listOf("C"), anki.answerSources)
+        assertEquals(5, ciq.sent.single()["batch"])
+    }
+
+    @Test
+    fun `a late confirmation does not discard the batch that replaced the one shown`() = runTest {
+        val anki = FakeAnki().apply { source = "B" }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val first = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        first.applyAnswers(answers(5))
+        val shown = first.waiting()!!
+
+        // The next batch, then a reinstalled watch app that counts from the same id again.
+        val reused = WatchMessage.Answers(
+            5, ans = listOf(listOf(CID_200, "200", 0, 1, 4000, 0)), act = emptyList(),
+        )
+        for (replacement in listOf(answers(6), reused)) {
+            first.applyAnswers(replacement)
+            val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+            for (engine in listOf(first, restarted)) {
+                assertEquals(false, engine.discardWaiting(shown))
+                assertNotNull(engine.waiting())
+            }
+        }
+        assertTrue(ciq.sent.isEmpty())
+
+        anki.source = "A"
+        assertTrue(first.sendWaiting(first.waiting()!!))
+        assertEquals(listOf(Triple(200L, 0, 1)), anki.answered)
+    }
+
+    @Test
+    fun `a confirmed discard does not cover a later batch with the same id`() = runTest {
+        val anki = FakeAnki().apply { source = "B" }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val first = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        first.applyAnswers(answers(5))
+        // The phone restarted, so the discard waits for the watch to resend the batch.
+        val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        assertTrue(restarted.discardWaiting(restarted.waiting()!!))
+
+        restarted.applyAnswers(
+            WatchMessage.Answers(5, ans = listOf(listOf(CID_200, "200", 0, 1, 4000, 0)), act = emptyList()),
+        )
+
+        assertTrue(ciq.sent.isEmpty())
+        assertNotNull(restarted.waiting())
     }
 
     @Test

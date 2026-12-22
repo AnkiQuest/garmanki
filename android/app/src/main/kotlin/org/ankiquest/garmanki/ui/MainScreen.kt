@@ -141,8 +141,9 @@ private fun HomeScreen(app: App, navController: NavHostController) {
     var question by remember { mutableStateOf<WaitingQuestion?>(null) }
     val onChoose: (FlashcardApp) -> Unit = { choice ->
         scope.launch {
-            if (choice != ankiApp && app.engine.waitsForSelected()) {
-                question = WaitingQuestion.Switch(choice)
+            val waiting = if (choice != ankiApp) app.engine.waitingForSelected() else null
+            if (waiting != null) {
+                question = WaitingQuestion.Switch(waiting, choice)
             } else {
                 choose(choice)
             }
@@ -157,7 +158,7 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             onKeep = {
                 question = null
                 scope.launch {
-                    if (app.engine.sendWaiting()) {
+                    if (app.engine.sendWaiting(asked.waiting)) {
                         choose(asked.choice)
                     } else {
                         Toast.makeText(context, notSent, Toast.LENGTH_LONG).show()
@@ -166,20 +167,20 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             },
             onDiscard = {
                 question = null
-                // Switch first: a discard drops what is not for the selected app.
+                // Switch first: the selected app's own reviews are never dropped.
                 if (choose(asked.choice)) {
-                    app.appScope.launch { app.engine.discardWaiting() }
+                    app.appScope.launch { app.engine.discardWaiting(asked.waiting) }
                 }
             },
             onDismiss = { question = null },
         )
-        WaitingQuestion.Discard -> WaitingDialog(
+        is WaitingQuestion.Discard -> WaitingDialog(
             text = stringResource(R.string.waiting_discard),
             keepLabel = stringResource(R.string.waiting_keep),
             onKeep = { question = null },
             onDiscard = {
                 question = null
-                app.appScope.launch { app.engine.discardWaiting() }
+                app.appScope.launch { app.engine.discardWaiting(asked.waiting) }
             },
             onDismiss = { question = null },
         )
@@ -227,7 +228,10 @@ private fun HomeScreen(app: App, navController: NavHostController) {
                     }
                     Column {
                         LogLine(message, MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { question = WaitingQuestion.Discard }) {
+                        val ask: () -> Unit = {
+                            scope.launch { question = app.engine.waiting()?.let { WaitingQuestion.Discard(it) } }
+                        }
+                        TextButton(onClick = ask) {
                             Text(stringResource(R.string.waiting_discard_action))
                         }
                     }
@@ -265,13 +269,15 @@ private fun HomeScreen(app: App, navController: NavHostController) {
     }
 }
 
-/** What to ask about reviews that wait for a flashcard app. */
+/** What to ask about reviews that wait for a flashcard app. The answer covers only the [waiting] ones. */
 private sealed interface WaitingQuestion {
+    val waiting: SyncEngine.Waiting
+
     /** They wait for the current app and the user picked [choice] instead. */
-    data class Switch(val choice: FlashcardApp) : WaitingQuestion
+    data class Switch(override val waiting: SyncEngine.Waiting, val choice: FlashcardApp) : WaitingQuestion
 
     /** They wait for an app that is not selected, or no longer installed. */
-    data object Discard : WaitingQuestion
+    data class Discard(override val waiting: SyncEngine.Waiting) : WaitingQuestion
 }
 
 @Composable

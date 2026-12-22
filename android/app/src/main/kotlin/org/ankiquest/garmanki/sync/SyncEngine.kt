@@ -9,6 +9,7 @@ import org.ankiquest.garmanki.ciq.WatchCard
 import org.ankiquest.garmanki.ciq.WatchDeck
 import org.ankiquest.garmanki.ciq.WatchMessage
 import org.ankiquest.garmanki.data.HtmlToText
+import org.ankiquest.garmanki.data.Settings
 import org.ankiquest.garmanki.data.Stats
 import org.ankiquest.garmanki.data.SyncPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +49,9 @@ class SyncEngine(
         val lastApplied: Pair<Int, Int>? = null, // applied to stale
         val replayBlock: ReplayBlock? = null,
     )
+
+    /** A cut-short batch and the app its next row waits for (null: not installed), as shown to the user. */
+    data class Waiting(val batch: Int, val digest: String, val source: String?)
 
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -153,33 +157,41 @@ class SyncEngine(
         }
     }
 
-    /** Whether reviews wait for the selected app, so choosing another one must ask first (SCHEMA.md §3). */
-    suspend fun waitsForSelected(): Boolean {
+    /** The reviews that wait, unless the user already gave them up. */
+    suspend fun waiting(): Waiting? {
         val s = prefs.snapshot()
-        return s.partialBatch != 0 && !s.partialDiscarded && s.partialSource != null &&
-            s.partialSource == anki.sourceId()
+        if (s.partialBatch == 0 || s.partialDiscarded) {
+            return null
+        }
+        return waitingOf(s)
     }
 
-    /** Replays the waiting batch to the selected app now. Returns whether nothing waits any more. */
-    suspend fun sendWaiting(): Boolean {
+    /** The reviews that wait for the selected app: choosing another one must ask first (SCHEMA.md §3). */
+    suspend fun waitingForSelected(): Waiting? = waiting()?.takeIf { it.source != null && it.source == anki.sourceId() }
+
+    /** Replays the waiting batch to the selected app now. Returns whether nothing waits for the [shown] app any more. */
+    suspend fun sendWaiting(shown: Waiting): Boolean {
         heldBatch?.let { applyAnswers(it) }
-        return prefs.snapshot().partialBatch == 0
+        return waiting()?.source != shown.source
     }
 
     /**
-     * Gives up the waiting reviews that are not for the selected app. If the
-     * batch is no longer at hand, this happens when the watch resends it.
+     * Gives up the reviews the user was [shown], unless something else waits
+     * by now. If the batch is no longer at hand, this happens when the watch
+     * resends it. Returns whether they were given up.
      */
-    suspend fun discardWaiting() {
-        replayLock.withLock {
-            if (prefs.snapshot().partialBatch == 0) {
-                return
-            }
-            prefs.discardPartialBatch()
-            _ui.value = _ui.value.copy(replayBlock = null)
+    suspend fun discardWaiting(shown: Waiting): Boolean = replayLock.withLock {
+        val s = prefs.snapshot()
+        if (s.partialBatch == 0 || waitingOf(s) != shown) {
+            return@withLock false
         }
-        heldBatch?.let { applyAnswers(it) }
+        prefs.discardPartialBatch()
+        _ui.value = _ui.value.copy(replayBlock = null)
+        heldBatch?.let { replay(it) }
+        true
     }
+
+    private fun waitingOf(s: Settings) = Waiting(s.partialBatch, s.partialDigest.orEmpty(), s.partialSource)
 
     suspend fun applyAnswers(a: WatchMessage.Answers) = replayLock.withLock { replay(a) }
 
@@ -202,7 +214,8 @@ class SyncEngine(
             sendAck(a.batch, applied = 0, stale = 0)
             return
         }
-        val resumed = s.partialBatch == a.batch
+        // A batch cut short before digests were stored has none.
+        val resumed = s.partialBatch == a.batch && (s.partialDigest == null || s.partialDigest == digestOf(a))
         val handled = if (resumed) s.partialRows else 0
         val discarded = resumed && s.partialDiscarded
         var answersApplied = 0
@@ -214,10 +227,8 @@ class SyncEngine(
             val source = anki.sourceId()
             val nid = asLong(row.getOrNull(1))
             val ord = asInt(row.getOrNull(2))
-            // Discarded by the user: only the selected app's own rows are still applied.
-            if (discarded && source != null && nid != null && ord != null &&
-                row.getOrNull(0) != cardId(source, nid, ord)
-            ) {
+            // Given up by the user. Legacy rows name no app and still go to the selected one.
+            if (discarded && isBound(row) && originOf(row)?.key == s.partialSource && s.partialSource != source) {
                 stale++
                 continue
             }
@@ -280,10 +291,12 @@ class SyncEngine(
         prefs.recordReplays(answersApplied, epochDay())
         val row = (a.ans + a.act)[handled]
         // A legacy row names no app: it waits for the selected one.
-        val waitsFor = if (BOUND_CID.matches(row[0] as String)) originOf(row)?.key else anki.sourceId()
-        prefs.setPartialBatch(a.batch, handled, waitsFor)
+        val waitsFor = if (isBound(row)) originOf(row)?.key else anki.sourceId()
+        prefs.setPartialBatch(a.batch, handled, waitsFor, digestOf(a))
         heldBatch = a
     }
+
+    private fun isBound(row: List<Any?>): Boolean = (row.getOrNull(0) as? String)?.let(BOUND_CID::matches) ?: false
 
     /** The installed app a row belongs to, from public package metadata, never its collection. */
     private fun originOf(row: List<Any?>): Map.Entry<String, String>? {
@@ -342,11 +355,15 @@ class SyncEngine(
         // cannot match it; the watch never interprets the opaque CID.
         val BOUND_CID = Regex("[A-Za-z0-9_-]{22}")
 
+        /** The watch resends a batch unchanged, so equal rows mean the same batch. */
+        fun digestOf(a: WatchMessage.Answers): String = shortHash("${a.ans}|${a.act}")
+
         fun legacyCardId(nid: Long, ord: Int): String = "$nid:$ord"
 
-        fun cardId(source: String, nid: Long, ord: Int): String {
-            val full = MessageDigest.getInstance("SHA-256")
-                .digest("$source:$nid:$ord".toByteArray(Charsets.UTF_8))
+        fun cardId(source: String, nid: Long, ord: Int): String = shortHash("$source:$nid:$ord")
+
+        private fun shortHash(text: String): String {
+            val full = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             return Base64.getUrlEncoder().withoutPadding().encodeToString(full.copyOf(16))
         }
 
