@@ -1,6 +1,7 @@
 package org.ankiquest.garmanki.ui
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,12 +40,15 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,13 +126,64 @@ private fun HomeScreen(app: App, navController: NavHostController) {
     ) { refreshTick++ }
 
     // Picking an app pins its certificate, then Android's dialog names it.
-    val onChoose: (FlashcardApp) -> Unit = { choice ->
-        if (app.anki.choose(choice)) {
+    val choose: (FlashcardApp) -> Boolean = { choice ->
+        val chosen = app.anki.choose(choice)
+        if (chosen) {
             permissionLauncher.launch(choice.permission)
         }
         refreshTick++
+        chosen
     }
     val ankiLabel = ankiApp?.let { app.anki.label(it) } ?: stringResource(R.string.anki_section)
+
+    // Reviews still waiting for the current app: ask before switching away from it.
+    val scope = rememberCoroutineScope()
+    var question by remember { mutableStateOf<WaitingQuestion?>(null) }
+    val onChoose: (FlashcardApp) -> Unit = { choice ->
+        scope.launch {
+            if (choice != ankiApp && app.engine.waitsForSelected()) {
+                question = WaitingQuestion.Switch(choice)
+            } else {
+                choose(choice)
+            }
+        }
+    }
+    val notSent = stringResource(R.string.waiting_not_sent, ankiLabel)
+    when (val asked = question) {
+        null -> Unit
+        is WaitingQuestion.Switch -> WaitingDialog(
+            text = stringResource(R.string.waiting_switch, ankiLabel),
+            keepLabel = stringResource(R.string.waiting_send_first),
+            onKeep = {
+                question = null
+                scope.launch {
+                    if (app.engine.sendWaiting()) {
+                        choose(asked.choice)
+                    } else {
+                        Toast.makeText(context, notSent, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onDiscard = {
+                question = null
+                // Switch first: a discard drops what is not for the selected app.
+                if (choose(asked.choice)) {
+                    app.appScope.launch { app.engine.discardWaiting() }
+                }
+            },
+            onDismiss = { question = null },
+        )
+        WaitingQuestion.Discard -> WaitingDialog(
+            text = stringResource(R.string.waiting_discard),
+            keepLabel = stringResource(R.string.waiting_keep),
+            onKeep = { question = null },
+            onDiscard = {
+                question = null
+                app.appScope.launch { app.engine.discardWaiting() }
+            },
+            onDismiss = { question = null },
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -169,7 +225,12 @@ private fun HomeScreen(app: App, navController: NavHostController) {
                         is SyncEngine.ReplayBlock.WaitingFor -> stringResource(R.string.answers_waiting_app, block.label)
                         SyncEngine.ReplayBlock.UnknownOrigin -> stringResource(R.string.answers_waiting_original)
                     }
-                    LogLine(message, MaterialTheme.colorScheme.error)
+                    Column {
+                        LogLine(message, MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { question = WaitingQuestion.Discard }) {
+                            Text(stringResource(R.string.waiting_discard_action))
+                        }
+                    }
                 }
             }
 
@@ -202,6 +263,34 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             }
         }
     }
+}
+
+/** What to ask about reviews that wait for a flashcard app. */
+private sealed interface WaitingQuestion {
+    /** They wait for the current app and the user picked [choice] instead. */
+    data class Switch(val choice: FlashcardApp) : WaitingQuestion
+
+    /** They wait for an app that is not selected, or no longer installed. */
+    data object Discard : WaitingQuestion
+}
+
+@Composable
+private fun WaitingDialog(
+    text: String,
+    keepLabel: String,
+    onKeep: () -> Unit,
+    onDiscard: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.waiting_title)) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = onKeep) { Text(keepLabel) } },
+        dismissButton = {
+            TextButton(onClick = onDiscard) { Text(stringResource(R.string.waiting_discard_action)) }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -130,8 +130,17 @@ private class FakePrefs(
     override suspend fun setLastAppliedBatch(batch: Int) {
         settings = settings.copy(lastAppliedBatch = batch)
     }
-    override suspend fun setPartialBatch(batch: Int, rows: Int) {
-        settings = settings.copy(partialBatch = batch, partialRows = rows)
+    override suspend fun setPartialBatch(batch: Int, rows: Int, source: String?) {
+        val discarded = settings.partialDiscarded && settings.partialBatch == batch
+        settings = settings.copy(
+            partialBatch = batch, partialRows = rows, partialSource = source, partialDiscarded = discarded,
+        )
+    }
+    override suspend fun discardPartialBatch() {
+        settings = settings.copy(partialDiscarded = true)
+    }
+    override suspend fun clearPartialBatch() {
+        settings = settings.copy(partialBatch = 0, partialRows = 0, partialSource = null, partialDiscarded = false)
     }
     override suspend fun recordReplays(count: Int, epochDay: Long) {
         if (count > 0) replays.add(count to epochDay)
@@ -318,6 +327,97 @@ class SyncEngineTest {
         assertTrue(anki.answered.isEmpty())
         assertTrue(ciq.sent.isEmpty())
         assertEquals(0, prefs.settings.lastAppliedBatch)
+    }
+
+    @Test
+    fun `reviews waiting for the selected app are sent before a switch`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        assertEquals(false, engine.waitsForSelected())
+
+        engine.applyAnswers(answers(5))
+        assertTrue(engine.waitsForSelected())
+        // The app still does not respond: nothing is lost and the question stays.
+        assertEquals(false, engine.sendWaiting())
+        assertTrue(engine.waitsForSelected())
+        assertTrue(ciq.sent.isEmpty())
+
+        anki.answersUntilGone = Int.MAX_VALUE
+        assertTrue(engine.sendWaiting())
+        assertEquals(listOf("A"), anki.answerSources)
+        assertEquals(5, ciq.sent.single()["batch"])
+        assertEquals(false, engine.waitsForSelected())
+    }
+
+    @Test
+    fun `discarding while switching acks the batch without writing to either app`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        engine.applyAnswers(answers(5))
+
+        anki.source = "B"
+        anki.answersUntilGone = Int.MAX_VALUE
+        engine.discardWaiting()
+
+        assertTrue(anki.answered.isEmpty())
+        assertTrue(anki.tags.isEmpty())
+        val ack = ciq.sent.single()
+        assertEquals(true, ack["ok"])
+        assertEquals(0, ack["applied"])
+        assertEquals(2, ack["stale"])
+        assertEquals(5, prefs.settings.lastAppliedBatch)
+        assertEquals(0, prefs.settings.partialBatch)
+    }
+
+    @Test
+    fun `discard after a restart waits for the batch and keeps the selected app's rows`() = runTest {
+        val anki = FakeAnki().apply {
+            source = "B"
+            sourceLabels = mapOf("B" to "App B")
+        }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val first = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        assertTrue(first.pushState())
+        val own = sentCard(ciq)
+        val mixed = WatchMessage.Answers(
+            5,
+            ans = listOf(listOf(CID_100, "100", 0, 3, 4000, 0), listOf(own[0], own[1], own[2], 4, 4000, 0)),
+            act = emptyList(),
+        )
+        first.applyAnswers(mixed)
+        assertTrue(anki.answered.isEmpty())
+
+        val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        restarted.discardWaiting()
+        assertTrue(ciq.sent.isEmpty())
+        restarted.applyAnswers(mixed)
+
+        assertEquals(listOf(Triple(100L, 0, 4)), anki.answered)
+        assertEquals(1, ciq.sent.single()["applied"])
+        assertEquals(1, ciq.sent.single()["stale"])
+    }
+
+    @Test
+    fun `a discard does not carry over to the next batch`() = runTest {
+        val anki = FakeAnki().apply { source = "B" }
+        val ciq = FakeCiq()
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
+        engine.applyAnswers(answers(5))
+        assertEquals(false, engine.waitsForSelected())
+        engine.discardWaiting()
+
+        engine.applyAnswers(answers(6))
+
+        assertEquals(SyncEngine.ReplayBlock.WaitingFor("App A"), engine.ui.value.replayBlock)
+        assertEquals(1, ciq.sent.size)
+        assertEquals(5, prefs.settings.lastAppliedBatch)
+        assertTrue(anki.answered.isEmpty())
     }
 
     @Test

@@ -74,7 +74,11 @@ Watch app UUID: `b1b0cef8a5b246af9c8ea2951c2d6bba`.
   after the rows it already handled. The phone shows the originating
   app if its installed package and signing lineage can be identified;
   otherwise it shows that the original app is unavailable. Neither case
-  discards or acknowledges the pending answers. Legacy `noteId:ord` CIDs
+  discards or acknowledges the pending answers by itself. Choosing another
+  app while a batch waits for the selected one asks first: send it now, or
+  discard it. The warning offers the same discard, also for an uninstalled
+  app. A discard covers that batch only: its rows for other apps count as
+  `stale`, the selected app's rows are applied, and the batch is acked. Legacy `noteId:ord` CIDs
   retain their historical selected-app behavior; the companion accepts
   the legacy form only when it exactly matches that row’s note and ordinal.
 

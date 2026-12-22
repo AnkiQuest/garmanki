@@ -54,6 +54,12 @@ class SyncEngine(
 
     private val lock = Mutex()
 
+    /** Held for a whole replay: the watch and the phone's own retry must not apply one batch twice. */
+    private val replayLock = Mutex()
+
+    /** The last batch cut short, for a retry without the watch. Lost with the process; the watch resends it. */
+    private var heldBatch: WatchMessage.Answers? = null
+
     fun start() {
         scope.launch {
             ciq.messages.collect { m ->
@@ -147,7 +153,37 @@ class SyncEngine(
         }
     }
 
-    suspend fun applyAnswers(a: WatchMessage.Answers) {
+    /** Whether reviews wait for the selected app, so choosing another one must ask first (SCHEMA.md §3). */
+    suspend fun waitsForSelected(): Boolean {
+        val s = prefs.snapshot()
+        return s.partialBatch != 0 && !s.partialDiscarded && s.partialSource != null &&
+            s.partialSource == anki.sourceId()
+    }
+
+    /** Replays the waiting batch to the selected app now. Returns whether nothing waits any more. */
+    suspend fun sendWaiting(): Boolean {
+        heldBatch?.let { applyAnswers(it) }
+        return prefs.snapshot().partialBatch == 0
+    }
+
+    /**
+     * Gives up the waiting reviews that are not for the selected app. If the
+     * batch is no longer at hand, this happens when the watch resends it.
+     */
+    suspend fun discardWaiting() {
+        replayLock.withLock {
+            if (prefs.snapshot().partialBatch == 0) {
+                return
+            }
+            prefs.discardPartialBatch()
+            _ui.value = _ui.value.copy(replayBlock = null)
+        }
+        heldBatch?.let { applyAnswers(it) }
+    }
+
+    suspend fun applyAnswers(a: WatchMessage.Answers) = replayLock.withLock { replay(a) }
+
+    private suspend fun replay(a: WatchMessage.Answers) {
         val s = prefs.snapshot()
         val rows = a.ans + a.act
         // Legacy rows use nid:ord and retain their old selected-app behavior. Reject
@@ -166,7 +202,9 @@ class SyncEngine(
             sendAck(a.batch, applied = 0, stale = 0)
             return
         }
-        val handled = if (s.partialBatch == a.batch) s.partialRows else 0
+        val resumed = s.partialBatch == a.batch
+        val handled = if (resumed) s.partialRows else 0
+        val discarded = resumed && s.partialDiscarded
         var answersApplied = 0
         var applied = 0
         var stale = 0
@@ -176,14 +214,20 @@ class SyncEngine(
             val source = anki.sourceId()
             val nid = asLong(row.getOrNull(1))
             val ord = asInt(row.getOrNull(2))
+            // Discarded by the user: only the selected app's own rows are still applied.
+            if (discarded && source != null && nid != null && ord != null &&
+                row.getOrNull(0) != cardId(source, nid, ord)
+            ) {
+                stale++
+                continue
+            }
             if (source == null || nid == null || ord == null ||
                 (row.getOrNull(0) != cardId(source, nid, ord) &&
                     row.getOrNull(0) != legacyCardId(nid, ord))
             ) {
                 // A different collection (or an unidentified row) is not a stale card.
                 markReplayBlocked(row)
-                prefs.recordReplays(answersApplied, epochDay())
-                prefs.setPartialBatch(a.batch, i)
+                holdBatch(a, i, answersApplied)
                 return
             }
 
@@ -206,8 +250,7 @@ class SyncEngine(
                 if (result.exceptionOrNull() is ProviderChanged || anki.sourceId() != source) {
                     markReplayBlocked(row)
                 }
-                prefs.recordReplays(answersApplied, epochDay())
-                prefs.setPartialBatch(a.batch, i)
+                holdBatch(a, i, answersApplied)
                 return
             }
             lastSource = source
@@ -215,7 +258,10 @@ class SyncEngine(
         prefs.recordReplays(answersApplied, epochDay())
         prefs.setLastAppliedBatch(a.batch)
         // A reinstalled watch app starts its batch ids over: never skip rows of a new batch.
-        if (s.partialBatch != 0) prefs.setPartialBatch(batch = 0, rows = 0)
+        if (s.partialBatch != 0) {
+            prefs.clearPartialBatch()
+        }
+        heldBatch = null
         _ui.value = _ui.value.copy(lastApplied = applied to stale, replayBlock = null)
         sendAck(a.batch, applied, stale)
 
@@ -229,18 +275,27 @@ class SyncEngine(
         }
     }
 
-    /** Identify the matching installed app from public package metadata, never its collection. */
+    /** Remembers where the batch stopped and which app its next row waits for. */
+    private suspend fun holdBatch(a: WatchMessage.Answers, handled: Int, answersApplied: Int) {
+        prefs.recordReplays(answersApplied, epochDay())
+        val row = (a.ans + a.act)[handled]
+        // A legacy row names no app: it waits for the selected one.
+        val waitsFor = if (BOUND_CID.matches(row[0] as String)) originOf(row)?.key else anki.sourceId()
+        prefs.setPartialBatch(a.batch, handled, waitsFor)
+        heldBatch = a
+    }
+
+    /** The installed app a row belongs to, from public package metadata, never its collection. */
+    private fun originOf(row: List<Any?>): Map.Entry<String, String>? {
+        val nid = asLong(row.getOrNull(1)) ?: return null
+        val ord = asInt(row.getOrNull(2)) ?: return null
+        return runCatching {
+            anki.sourceLabels().entries.firstOrNull { (source, _) -> cardId(source, nid, ord) == row[0] }
+        }.getOrNull()
+    }
+
     private fun markReplayBlocked(row: List<Any?>) {
-        val cid = row.getOrNull(0)
-        val nid = asLong(row.getOrNull(1))
-        val ord = asInt(row.getOrNull(2))
-        val label = if (nid != null && ord != null) {
-            runCatching {
-                anki.sourceLabels().entries.firstOrNull { (source, _) -> cardId(source, nid, ord) == cid }?.value
-            }.getOrNull()
-        } else {
-            null
-        }
+        val label = originOf(row)?.value
         _ui.value = _ui.value.copy(replayBlock = label?.let { ReplayBlock.WaitingFor(it) } ?: ReplayBlock.UnknownOrigin)
     }
 
