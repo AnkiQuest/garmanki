@@ -14,8 +14,11 @@ import org.ankiquest.garmanki.data.SyncPrefs
 import org.ankiquest.garmanki.sync.DELETE_TAG
 import org.ankiquest.garmanki.sync.FLAG_TAG
 import org.ankiquest.garmanki.sync.SyncEngine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -127,6 +130,9 @@ private class FakePrefs(
 ) : SyncPrefs {
     val replays = mutableListOf<Pair<Int, Long>>()
 
+    /** Runs while a replay is saved, after its answers reached the app. */
+    var whileSaving: suspend () -> Unit = {}
+
     override suspend fun snapshot() = settings
     override suspend fun setLastRev(rev: Int) { settings = settings.copy(lastRev = rev) }
     override suspend fun setLastAppliedBatch(batch: Int) {
@@ -149,6 +155,7 @@ private class FakePrefs(
         )
     }
     override suspend fun recordReplays(count: Int, epochDay: Long) {
+        whileSaving()
         if (count > 0) replays.add(count to epochDay)
     }
     override suspend fun setLastAnkiSyncMs(ms: Long) {
@@ -782,6 +789,57 @@ class SyncEngineTest {
         assertEquals(false, engine.discardWaiting(shown) { choices++; true })
         assertEquals(0, choices)
         assertEquals(6, engine.waiting()!!.batch)
+    }
+
+    /** Closes the screen that runs [action] while the replay is being saved. */
+    private suspend fun TestScope.closeScreenWhileSaving(prefs: FakePrefs, action: suspend () -> Unit) {
+        val saving = CompletableDeferred<Unit>()
+        val saved = CompletableDeferred<Unit>()
+        prefs.whileSaving = {
+            saving.complete(Unit)
+            saved.await()
+        }
+        val screen = launch { action() }
+        saving.await()
+        screen.cancel()
+        saved.complete(Unit)
+        screen.join()
+        prefs.whileSaving = {}
+    }
+
+    @Test
+    fun `closing the screen during a send neither repeats answers nor switches`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, FakeCiq(), prefs, this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+        anki.answersUntilGone = Int.MAX_VALUE
+        var choices = 0
+        closeScreenWhileSaving(prefs) { engine.sendWaiting(shown) { choices++; true } }
+
+        engine.applyAnswers(answers(5))
+
+        assertEquals(1, anki.answered.size)
+        assertEquals(0, choices)
+    }
+
+    @Test
+    fun `closing the screen during a discard does not repeat answers`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val prefs = FakePrefs()
+        val engine = SyncEngine(anki, FakeCiq(), prefs, this)
+        val batch = WatchMessage.Answers(
+            5, listOf(listOf(CID_100, "100", 0, 3, 4000, 0), listOf("200:0", "200", 0, 3, 4000, 0)), emptyList(),
+        )
+        engine.applyAnswers(batch)
+        val shown = engine.waitingForSelected()!!
+        anki.answersUntilGone = Int.MAX_VALUE
+        closeScreenWhileSaving(prefs) { engine.discardWaiting(shown) { anki.source = "B"; true } }
+
+        engine.applyAnswers(batch)
+
+        assertEquals(listOf(Triple(200L, 0, 3)), anki.answered)
     }
 
     @Test

@@ -13,12 +13,17 @@ import org.ankiquest.garmanki.data.Settings
 import org.ankiquest.garmanki.data.Stats
 import org.ankiquest.garmanki.data.SyncPrefs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -181,7 +186,9 @@ class SyncEngine(
         if (batch.batch != shown.batch || digestOf(batch) != shown.digest) {
             return@withLock false
         }
-        replay(batch)
+        replayToEnd(batch)
+        // The screen that asked is gone, so nothing is left to switch from.
+        currentCoroutineContext().ensureActive()
         if (waiting()?.source == shown.source) return@withLock false
         choose()
     }
@@ -203,15 +210,23 @@ class SyncEngine(
             return@withLock false
         }
         if (!choose()) return@withLock false
-        prefs.discardPartialBatch()
+        withContext(NonCancellable) { prefs.discardPartialBatch() }
         _ui.value = _ui.value.copy(replayBlock = null)
-        heldBatch?.let { replay(it) }
+        heldBatch?.let { replayToEnd(it) }
         true
     }
 
     private fun waitingOf(s: Settings) = Waiting(s.partialBatch, s.partialDigest.orEmpty(), s.partialSource)
 
     suspend fun applyAnswers(a: WatchMessage.Answers) = replayLock.withLock { replay(a) }
+
+    /**
+     * For a replay started from a screen: closing the screen between an answer
+     * and its record would apply the answer again when the watch resends it.
+     */
+    private suspend fun replayToEnd(a: WatchMessage.Answers) = withContext(NonCancellable + Dispatchers.Default) {
+        replay(a)
+    }
 
     private suspend fun replay(a: WatchMessage.Answers) {
         val s = prefs.snapshot()
