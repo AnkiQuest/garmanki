@@ -263,6 +263,8 @@ Android companion that bridges to **AnkiDroid** (ContentProvider API)
 over Connect IQ BLE messaging. The scheduler stays in AnkiDroid — the
 watch only shows cards and reports (ease, timeTaken).
 
+Polityka wydań: A — ~/konfig/dev/polityki/A-tylko-ja.md (ograniczenie „repo publiczne”)
+
 **The data contract lives in [SCHEMA.md](SCHEMA.md) — read it before
 touching either client.** Product decisions: [DECYZJE.md](DECYZJE.md).
 Architecture patterns are deliberately mirrored from
@@ -339,6 +341,14 @@ cd android && ./gradlew assembleRelease lint testDebugUnitTest
   marks are unreliable — send NFC. Companion must strip HTML per SCHEMA.md §6.
 - Deleting from the watch is a soft delete (suspend + tag
   `garmanki-delete`) — never hard-delete notes from the companion.
+
+## Code language
+
+Code (identifiers, comments, docstrings) is English (global rule, 22 XII 2026).
+The scan `python3 ~/konfig/dev/kod-po-angielsku-skan.py .` shows 0 Polish
+comments and clean names; there is no Polish/eo vocabulary to map, so the
+glossary is empty. UI strings (watch and Android `strings.xml`) stay Polish
+where they are user-facing. Do not rename wire keys from SCHEMA.md.
 
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.48.0 -->
