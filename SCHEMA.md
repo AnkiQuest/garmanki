@@ -24,8 +24,9 @@ Watch app UUID: `b1b0cef8a5b246af9c8ea2951c2d6bba`.
   transport-agnostic so an HTTP path can be added later (D2).
 - The scheduler lives in AnkiDroid. The watch never computes intervals —
   it shows the labels it was given and reports (ease, timeTaken).
-- Anki ids (card/note) are 64-bit epoch-ms values → always sent as
-  **decimal strings** (`cid`, `nid`). Monkey C Number is 32-bit.
+- Anki note ids are 64-bit epoch-ms values → always sent as
+  **decimal strings** (`nid`). Monkey C Number is 32-bit. Card identity
+  (`cid`) is an opaque String, never parsed by the watch.
 - Short keys everywhere: BLE payload budget is ~16 KB per message.
 
 ## §2 Card record
@@ -33,6 +34,11 @@ Watch app UUID: `b1b0cef8a5b246af9c8ea2951c2d6bba`.
 `[cid, nid, ord, deckIdx, front, back, [nt1, nt2, nt3, nt4]]`
 
 - `cid`, `nid` — String (see §1); `ord` — Int (card template ordinal).
+  The companion derives `cid` from the verified app's package and
+  signing lineage, note id and ordinal (first 128 bits of SHA-256,
+  Base64URL without padding). The watch echoes it unchanged in every
+  queued answer and action. The row format and protocol version stay
+  the same.
 - `deckIdx` — Int index into the `decks` array of the same state rev.
 - `front`, `back` — plain text, companion-rendered from card HTML
   (see §6), each ≤ 300 chars **and** ≤ 600 bytes UTF-8 (companion
@@ -63,8 +69,22 @@ Watch app UUID: `b1b0cef8a5b246af9c8ea2951c2d6bba`.
 - `batch` — watch-side monotonic Int. The companion MUST treat a batch id
   it has already applied as a duplicate: re-ack, do not re-apply. It MUST
   NOT ack a batch it could not finish because the flashcard app does not
-  respond: the watch keeps the rows and resends the same batch, and the
-  companion continues after the rows it already handled.
+  respond or the selected app does not match the row's `cid`: the watch
+  keeps the rows and resends the same batch, and the companion continues
+  after the rows it already handled. The phone shows the originating
+  app if its installed package and signing lineage can be identified;
+  otherwise it shows that the original app is unavailable. Neither case
+  discards or acknowledges the pending answers by itself. Choosing another
+  app while a batch waits for the selected one asks first: send it now, or
+  discard it. The warning offers the same discard, also for an uninstalled
+  app. A discard covers only what the question was about: the rows of that
+  batch, identified by its id and content, that wait for the app it named.
+  They count as `stale`. The selected app's rows are applied, and rows for
+  a third app make the batch wait again. If another batch waits by the time
+  the user confirms, nothing is discarded. Legacy `noteId:ord` CIDs
+  retain their historical selected-app behavior, in a discarded batch too;
+  the companion accepts the legacy form only when it exactly matches that
+  row’s note and ordinal.
 
 ## §4 Messages, phone → watch
 
@@ -161,15 +181,18 @@ If `front` ends up empty → skip the card and count it as `skipped`
   drops the choice and asks again; an uninstalled choice falls back to
   AnkiDroid.
 - Replay: ease 1–4 → `EASE_1..EASE_4` with `TIME_TAKEN`; a card that
-  fails to apply counts as `stale` (best effort, no retry). When the app
-  itself does not respond (uninstalled, permission revoked, collection
-  unavailable), the batch stops there and is not acked (§3).
+  fails to apply counts as `stale` only if its bound app is reachable.
+  Check the same verified app before every query and mutation, including
+  both steps of a soft delete. When the bound app does not respond
+  (uninstalled, permission revoked, collection unavailable, selection
+  changed), the batch stops there and is not acked (§3). A state push
+  uses the same bound app for all its reads.
 - Actions: `susp` → `SUSPEND=1`; `bury` → `BURY=1`;
   `flag` → append note tag `garmanki-flag`;
   `del` → `SUSPEND=1` + append tag `garmanki-delete` (soft delete —
   the user hard-deletes in Anki by tag filter; D4).
-- After replay: broadcast `com.ichi2.anki.DO_SYNC` to the chosen app
-  (AnkiDroid rate-limits to 1/5 min).
+- After replay: broadcast `com.ichi2.anki.DO_SYNC` only to the last row's
+  bound app if it is still selected (AnkiDroid rate-limits to 1/5 min).
 - Stats: companion keeps a local log of applied answers; `doneToday` =
   answers applied today (watch-originated only), `streak` = consecutive
   days with ≥1 applied answer. AnkiDroid's revlog is not exposed via the

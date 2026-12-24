@@ -11,8 +11,8 @@ data class WatchDeck(
 
 data class WatchCard(
     /**
-     * The schedule query returns no card id, so the cid is the composite
-     * "<noteId>:<ord>" — the watch treats it as an opaque String (SCHEMA.md §2).
+     * The schedule query returns no card id, so the cid binds the verified
+     * provider, note id and ordinal. The watch treats it as opaque (SCHEMA.md §2).
      */
     val cid: String,
     val nid: String,

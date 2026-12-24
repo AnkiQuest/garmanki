@@ -41,6 +41,17 @@
     <string name="open_ankidroid">Open %1$s</string>
 
     <string name="answers_applied">Applied %1$d answers from the watch (%2$d stale)</string>
+    <string name="answers_waiting_app">Watch reviews are waiting for %1$s. Choose that app to finish syncing.</string>
+    <string name="answers_waiting_original">Watch reviews are waiting for their original flashcard app. Restore or choose it to finish syncing.</string>
+    <string name="waiting_title">Reviews are waiting</string>
+    <string name="waiting_switch">Reviews from the watch are still waiting for %1$s. Send them first, or discard them and switch?</string>
+    <string name="waiting_discard">Discard the reviews from the watch that are waiting for another flashcard app? They cannot be recovered.</string>
+    <string name="waiting_send_first">Send first</string>
+    <string name="waiting_keep">Keep waiting</string>
+    <string name="waiting_discard_action">Discard reviews</string>
+    <string name="waiting_not_sent">%1$s has not taken the reviews yet. Allow access to it and sync on the watch, then switch.</string>
+    <string name="waiting_changed">The waiting reviews or the selected app have changed. Nothing was sent or discarded. Check again.</string>
+    <string name="waiting_not_switched">Could not switch to %1$s. No reviews were discarded.</string>
 
     <string name="controls_section">Watch controls</string>
     <string name="controls_save">Save mapping</string>

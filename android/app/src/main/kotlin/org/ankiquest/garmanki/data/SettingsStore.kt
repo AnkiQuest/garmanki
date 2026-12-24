@@ -1,6 +1,7 @@
 package org.ankiquest.garmanki.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -33,6 +34,12 @@ data class Settings(
     /** Batch cut short when the flashcard app stopped responding, and how many of its rows were handled. */
     val partialBatch: Int = 0,
     val partialRows: Int = 0,
+    /** Identity of the app the cut-short batch waits for; null once that app is uninstalled. */
+    val partialSource: String? = null,
+    /** Digest of the cut-short batch's rows: a reinstalled watch app reuses batch ids. */
+    val partialDigest: String? = null,
+    /** The user gave up the cut-short batch's rows for [partialSource]. */
+    val partialDiscarded: Boolean = false,
     /** App appearance, SettingsStore.THEME_*: "system" (dynamic/slate) or "eink". */
     val themeMode: String = SettingsStore.THEME_SYSTEM,
 )
@@ -42,7 +49,9 @@ interface SyncPrefs {
     suspend fun snapshot(): Settings
     suspend fun setLastRev(rev: Int)
     suspend fun setLastAppliedBatch(batch: Int)
-    suspend fun setPartialBatch(batch: Int, rows: Int)
+    suspend fun setPartialBatch(batch: Int, rows: Int, source: String?, digest: String)
+    suspend fun discardPartialBatch()
+    suspend fun clearPartialBatch()
     suspend fun recordReplays(count: Int, epochDay: Long)
     suspend fun setLastAnkiSyncMs(ms: Long)
     suspend fun setLastGarminSyncMs(ms: Long)
@@ -59,6 +68,9 @@ class SettingsStore(private val context: Context) : SyncPrefs {
         val lastAppliedBatch = intPreferencesKey("lastAppliedBatch")
         val partialBatch = intPreferencesKey("partialBatch")
         val partialRows = intPreferencesKey("partialRows")
+        val partialSource = stringPreferencesKey("partialSource")
+        val partialDigest = stringPreferencesKey("partialDigest")
+        val partialDiscarded = booleanPreferencesKey("partialDiscarded")
         val replayLog = stringPreferencesKey("replayLog")
         val lastAnkiSyncMs = longPreferencesKey("lastAnkiSyncMs")
         val lastGarminSyncMs = longPreferencesKey("lastGarminSyncMs")
@@ -81,6 +93,9 @@ class SettingsStore(private val context: Context) : SyncPrefs {
             lastAppliedBatch = p[Keys.lastAppliedBatch] ?: 0,
             partialBatch = p[Keys.partialBatch] ?: 0,
             partialRows = p[Keys.partialRows] ?: 0,
+            partialSource = p[Keys.partialSource],
+            partialDigest = p[Keys.partialDigest],
+            partialDiscarded = p[Keys.partialDiscarded] ?: false,
             replayLog = decodeLog(p[Keys.replayLog]),
             lastAnkiSyncMs = p[Keys.lastAnkiSyncMs] ?: 0L,
             lastGarminSyncMs = p[Keys.lastGarminSyncMs] ?: 0L,
@@ -110,10 +125,34 @@ class SettingsStore(private val context: Context) : SyncPrefs {
         context.dataStore.edit { it[Keys.lastAppliedBatch] = batch }
     }
 
-    override suspend fun setPartialBatch(batch: Int, rows: Int) {
+    override suspend fun setPartialBatch(batch: Int, rows: Int, source: String?, digest: String) {
         context.dataStore.edit {
+            // Giving up one app's rows of one batch says nothing about any others.
+            if (it[Keys.partialBatch] != batch || it[Keys.partialDigest] != digest || it[Keys.partialSource] != source) {
+                it.remove(Keys.partialDiscarded)
+            }
             it[Keys.partialBatch] = batch
             it[Keys.partialRows] = rows
+            it[Keys.partialDigest] = digest
+            if (source == null) {
+                it.remove(Keys.partialSource)
+            } else {
+                it[Keys.partialSource] = source
+            }
+        }
+    }
+
+    override suspend fun discardPartialBatch() {
+        context.dataStore.edit { it[Keys.partialDiscarded] = true }
+    }
+
+    override suspend fun clearPartialBatch() {
+        context.dataStore.edit {
+            it.remove(Keys.partialBatch)
+            it.remove(Keys.partialRows)
+            it.remove(Keys.partialSource)
+            it.remove(Keys.partialDigest)
+            it.remove(Keys.partialDiscarded)
         }
     }
 

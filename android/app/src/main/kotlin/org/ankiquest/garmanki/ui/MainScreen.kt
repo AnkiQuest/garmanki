@@ -1,9 +1,11 @@
 package org.ankiquest.garmanki.ui
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,12 +41,15 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -73,11 +80,14 @@ import org.ankiquest.garmanki.anki.FlashcardApp
 import org.ankiquest.garmanki.anki.FlashcardAppState
 import org.ankiquest.garmanki.ciq.CiqState
 import org.ankiquest.garmanki.ciq.PushStatus
+import org.ankiquest.garmanki.sync.SyncEngine
 import org.ankiquest.garmanki.ciq.WatchDevice
 import org.ankiquest.garmanki.data.Settings
 import org.ankiquest.garmanki.data.SettingsStore
 import org.ankiquest.garmanki.data.Stats
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val ROUTE_HOME = "home"
 private const val ROUTE_DECKS = "decks"
@@ -103,6 +113,7 @@ fun MainScreen(app: App) {
 @Composable
 private fun HomeScreen(app: App, navController: NavHostController) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val ciqState by app.ciq.state.collectAsState()
     val devices by app.ciq.devices.collectAsState()
     val pushStatus by app.ciq.pushStatus.collectAsState()
@@ -120,13 +131,70 @@ private fun HomeScreen(app: App, navController: NavHostController) {
     ) { refreshTick++ }
 
     // Picking an app pins its certificate, then Android's dialog names it.
-    val onChoose: (FlashcardApp) -> Unit = { choice ->
-        if (app.anki.choose(choice)) {
+    val choose: (FlashcardApp) -> Boolean = { choice ->
+        val chosen = app.anki.choose(choice)
+        if (chosen) {
             permissionLauncher.launch(choice.permission)
         }
         refreshTick++
+        chosen
     }
     val ankiLabel = ankiApp?.let { app.anki.label(it) } ?: stringResource(R.string.anki_section)
+
+    // Reviews still waiting for the current app: ask before switching away from it.
+    val scope = rememberCoroutineScope()
+    var question by remember { mutableStateOf<WaitingQuestion?>(null) }
+    val onChoose: (FlashcardApp) -> Unit = { choice ->
+        scope.launch {
+            val waiting = if (choice != ankiApp) app.engine.waitingForSelected() else null
+            if (waiting != null) {
+                question = WaitingQuestion.Switch(waiting, choice)
+            } else {
+                choose(choice)
+            }
+        }
+    }
+    // Says why the reviews still wait, naming the app they wait for or the one picked instead.
+    val tell: (SyncEngine.WaitingResult, FlashcardApp?) -> Unit = { result, choice ->
+        waitingRefusal(result)?.let { refusal ->
+            val label = if (result == SyncEngine.WaitingResult.NOT_SWITCHED && choice != null) app.anki.label(choice) else ankiLabel
+            Toast.makeText(context, resources.getString(refusal, label), Toast.LENGTH_LONG).show()
+        }
+    }
+    when (val asked = question) {
+        null -> Unit
+        is WaitingQuestion.Switch -> WaitingDialog(
+            text = stringResource(R.string.waiting_switch, ankiLabel),
+            keepLabel = stringResource(R.string.waiting_send_first),
+            onKeep = {
+                question = null
+                scope.launch {
+                    tell(app.engine.sendWaiting(asked.waiting) { choose(asked.choice) }, asked.choice)
+                }
+            },
+            onDiscard = {
+                question = null
+                scope.launch {
+                    // Verify the exact confirmation before choosing another app.
+                    tell(app.engine.discardWaiting(asked.waiting) { choose(asked.choice) }, asked.choice)
+                }
+            },
+            onDismiss = { question = null },
+        )
+        is WaitingQuestion.Discard -> WaitingDialog(
+            text = stringResource(R.string.waiting_discard),
+            keepLabel = stringResource(R.string.waiting_keep),
+            onKeep = { question = null },
+            onDiscard = {
+                question = null
+                app.appScope.launch {
+                    val result = app.engine.discardWaiting(asked.waiting)
+                    withContext(Dispatchers.Main) { tell(result, null) }
+                }
+            },
+            onDismiss = { question = null },
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -162,6 +230,24 @@ private fun HomeScreen(app: App, navController: NavHostController) {
                 )
             }
 
+            engineUi.replayBlock?.let { block ->
+                item {
+                    val message = when (block) {
+                        is SyncEngine.ReplayBlock.WaitingFor -> stringResource(R.string.answers_waiting_app, block.label)
+                        SyncEngine.ReplayBlock.UnknownOrigin -> stringResource(R.string.answers_waiting_original)
+                    }
+                    Column {
+                        LogLine(message, MaterialTheme.colorScheme.error)
+                        val ask: () -> Unit = {
+                            scope.launch { question = app.engine.waiting()?.let { WaitingQuestion.Discard(it) } }
+                        }
+                        TextButton(onClick = ask) {
+                            Text(stringResource(R.string.waiting_discard_action))
+                        }
+                    }
+                }
+            }
+
             if (ankiPermitted) {
                 item {
                     PushCard(
@@ -191,6 +277,45 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             }
         }
     }
+}
+
+/** The message for a send or discard that did not happen; null if it did. */
+@StringRes
+internal fun waitingRefusal(result: SyncEngine.WaitingResult): Int? = when (result) {
+    SyncEngine.WaitingResult.DONE -> null
+    SyncEngine.WaitingResult.NOT_SENT -> R.string.waiting_not_sent
+    SyncEngine.WaitingResult.CHANGED -> R.string.waiting_changed
+    SyncEngine.WaitingResult.NOT_SWITCHED -> R.string.waiting_not_switched
+}
+
+/** What to ask about reviews that wait for a flashcard app. The answer covers only the [waiting] ones. */
+private sealed interface WaitingQuestion {
+    val waiting: SyncEngine.Waiting
+
+    /** They wait for the current app and the user picked [choice] instead. */
+    data class Switch(override val waiting: SyncEngine.Waiting, val choice: FlashcardApp) : WaitingQuestion
+
+    /** They wait for an app that is not selected, or no longer installed. */
+    data class Discard(override val waiting: SyncEngine.Waiting) : WaitingQuestion
+}
+
+@Composable
+private fun WaitingDialog(
+    text: String,
+    keepLabel: String,
+    onKeep: () -> Unit,
+    onDiscard: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.waiting_title)) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = onKeep) { Text(keepLabel) } },
+        dismissButton = {
+            TextButton(onClick = onDiscard) { Text(stringResource(R.string.waiting_discard_action)) }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
