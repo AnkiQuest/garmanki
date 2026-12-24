@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +113,7 @@ fun MainScreen(app: App) {
 @Composable
 private fun HomeScreen(app: App, navController: NavHostController) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val ciqState by app.ciq.state.collectAsState()
     val devices by app.ciq.devices.collectAsState()
     val pushStatus by app.ciq.pushStatus.collectAsState()
@@ -156,7 +158,7 @@ private fun HomeScreen(app: App, navController: NavHostController) {
     val tell: (SyncEngine.WaitingResult, FlashcardApp?) -> Unit = { result, choice ->
         waitingRefusal(result)?.let { refusal ->
             val label = if (result == SyncEngine.WaitingResult.NOT_SWITCHED && choice != null) app.anki.label(choice) else ankiLabel
-            Toast.makeText(context, context.getString(refusal, label), Toast.LENGTH_LONG).show()
+            Toast.makeText(context, resources.getString(refusal, label), Toast.LENGTH_LONG).show()
         }
     }
     when (val asked = question) {
