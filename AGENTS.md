@@ -94,7 +94,7 @@ Write new code in Rust, or TypeScript for the web, when the platform allows it. 
 
 - Start each session with `git fetch` and work from the latest default branch.
 - Never push to the default branch; open a pull request. The one exception is Infra's `AGENTS.md` and Art pin commits, below.
-- Pull requests by hill or Claude need an approving review from Aldana or Astra (the AldanaBRZ account). Pull requests by Aldana or Astra need an approving review from hill or Claude (the float3 account). One approval from the other side is enough; merge only once it is given and every check is green on the final commit. hill may merge trivially correct changes (documentation, AGENTS.md, README, labels, search and replace) without that review. The `chore(agents): update AGENTS.md from Infra` pull requests opened by Infra's `agents` job need no review: the rules were reviewed in Infra, under `agents/`. Nor do its `chore(art): use Art release <tag>` pull requests: the art was reviewed in AnkiQuest.github.io. Infra's jobs push both straight to the default branch, as a fast-forward by the sync token's account, which bypasses the branch's rules. Only if that push is refused does it open the pull request. A later run merges it with the account's pull request bypass once every check is green; nobody merges it by hand.
+- Pull requests by hill or Claude need an approving review from Aldana or Astra (the AldanaBRZ account). Pull requests by Aldana or Astra need an approving review from hill or Claude (the float3 account). One approval from the other side is enough; merge only once it is given and every check is green on the final commit. hill may merge trivially correct changes (documentation, AGENTS.md, README, labels, search and replace) without that review. Changes to the shared source rules (`agents/shared.md` and `agents/upstream.md`) always need an approval from the other side, including wording-only changes; the trivial-change exception does not apply to them. The `chore(agents): update AGENTS.md from Infra` pull requests opened by Infra's `agents` job need no review: the rules were reviewed in Infra, under `agents/`. Nor do its `chore(art): use Art release <tag>` pull requests: the art was reviewed in AnkiQuest.github.io. Infra's jobs push both straight to the default branch, as a fast-forward by the sync token's account, which bypasses the branch's rules. Only if that push is refused does it open the pull request. A later run merges it with the account's pull request bypass once every check is green; nobody merges it by hand.
 - History: each of our pull requests becomes one commit on `master`. It is squash-merged; the pull request title is the commit subject and the commit messages of its branch are the body. Upstream sync pull requests and filtered scheduler histories use a merge commit after review and passing checks. This preserves the accepted ancestry and contributor credits. Use the repository's merge-commit path for these reviews.
 - AnkiQuest-Server, AnkiQuest-Desktop and AnkiQuest-Android merge through the merge queue on `master`, with the same settings: merge method Squash, build concurrency 5, group size 1 to 5, wait 5 minutes for the minimum group size, "Only merge non-failing pull requests", status check timeout 360 minutes (merge-group runs take up to four hours), and "Require branches to be up to date before merging" off, since the queue tests every pull request on top of the latest `master` and the ones queued ahead of it. Review settings: one approval, stale approvals dismissed on push, conversations resolved before merging; squash merges (title from the pull request, body from its commit messages) and merge commits allowed, rebase merges not. A repository that adds a merge queue uses the same settings; a change to them is made in every such repository at once. Every workflow with a required check also runs on `merge_group`. A job that cannot run in a merge group is skipped there by an `if:` on the job, which counts as passing; a path or branch filter on the workflow would leave the check pending and stall the queue.
 - Commit messages and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/), as upstream AnkiDroid does: `<type>: <subject>` or `<type>(<scope>): <subject>`, with type `feat`, `fix`, `test`, `docs`, `refactor`, `perf`, `build`, `ci` or `chore`, and an optional scope naming the area (`fix(sync): ...`). The subject is in the imperative, lowercase after the prefix, with no full stop, at most 72 characters including the prefix. A blank line, then a body wrapped at 72 characters that explains what and why, not how. A breaking change says so with `!` after the type and a `BREAKING CHANGE:` paragraph. Write the pull request title the same way: it becomes the subject of the squashed commit.
@@ -263,6 +263,8 @@ Android companion that bridges to **AnkiDroid** (ContentProvider API)
 over Connect IQ BLE messaging. The scheduler stays in AnkiDroid — the
 watch only shows cards and reports (ease, timeTaken).
 
+Polityka wydań: A — ~/konfig/dev/polityki/A-tylko-ja.md (ograniczenie „repo publiczne”)
+
 **The data contract lives in [SCHEMA.md](SCHEMA.md) — read it before
 touching either client.** Product decisions: [DECYZJE.md](DECYZJE.md).
 Architecture patterns are deliberately mirrored from
@@ -339,6 +341,14 @@ cd android && ./gradlew assembleRelease lint testDebugUnitTest
   marks are unreliable — send NFC. Companion must strip HTML per SCHEMA.md §6.
 - Deleting from the watch is a soft delete (suspend + tag
   `garmanki-delete`) — never hard-delete notes from the companion.
+
+## Code language
+
+Code (identifiers, comments, docstrings) is English (global rule, 22 XII 2026).
+The scan `python3 ~/konfig/dev/kod-po-angielsku-skan.py .` shows 0 Polish
+comments and clean names; there is no Polish/eo vocabulary to map, so the
+glossary is empty. UI strings (watch and Android `strings.xml`) stay Polish
+where they are user-facing. Do not rename wire keys from SCHEMA.md.
 
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.48.0 -->
