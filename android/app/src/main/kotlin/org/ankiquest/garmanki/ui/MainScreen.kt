@@ -282,8 +282,8 @@ private fun HomeScreen(app: App, navController: NavHostController) {
 internal fun waitingRefusal(result: SyncEngine.WaitingResult): Int? = when (result) {
     SyncEngine.WaitingResult.DONE -> null
     SyncEngine.WaitingResult.NOT_SENT -> R.string.waiting_not_sent
-    SyncEngine.WaitingResult.CHANGED -> R.string.waiting_not_sent
-    SyncEngine.WaitingResult.NOT_SWITCHED -> R.string.waiting_not_sent
+    SyncEngine.WaitingResult.CHANGED -> R.string.waiting_changed
+    SyncEngine.WaitingResult.NOT_SWITCHED -> R.string.waiting_not_switched
 }
 
 /** What to ask about reviews that wait for a flashcard app. The answer covers only the [waiting] ones. */
