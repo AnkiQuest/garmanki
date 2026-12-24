@@ -58,6 +58,20 @@ class SyncEngine(
     /** A cut-short batch and the app its next row waits for (null: not installed), as shown to the user. */
     data class Waiting(val batch: Int, val digest: String, val source: String?)
 
+    /** What became of a confirmed send or discard. Only [DONE] changes which app is selected. */
+    enum class WaitingResult {
+        DONE,
+
+        /** The app has not taken all the reviews, so they still wait for it. */
+        NOT_SENT,
+
+        /** Other reviews wait by now, or none: the confirmation no longer fits. */
+        CHANGED,
+
+        /** The other app could not be selected. Nothing was discarded. */
+        NOT_SWITCHED,
+    }
+
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
@@ -178,42 +192,48 @@ class SyncEngine(
      * Replays only the exact batch the user confirmed, then switches while
      * replayLock still excludes another incoming batch.
      */
-    suspend fun sendWaiting(shown: Waiting, choose: () -> Boolean = { true }): Boolean = replayLock.withLock {
+    suspend fun sendWaiting(shown: Waiting, choose: () -> Boolean = { true }): WaitingResult = replayLock.withLock {
         if (waiting() != shown || shown.source == null || shown.source != anki.sourceId()) {
-            return@withLock false
+            return@withLock WaitingResult.CHANGED
         }
-        val batch = heldBatch ?: return@withLock false
+        // After a restart only the watch has the reviews.
+        val batch = heldBatch ?: return@withLock WaitingResult.NOT_SENT
         if (batch.batch != shown.batch || digestOf(batch) != shown.digest) {
-            return@withLock false
+            return@withLock WaitingResult.CHANGED
         }
         replayToEnd(batch)
         // The screen that asked is gone, so nothing is left to switch from.
         currentCoroutineContext().ensureActive()
-        if (waiting()?.source == shown.source) return@withLock false
-        choose()
+        if (waiting()?.source == shown.source) {
+            return@withLock WaitingResult.NOT_SENT
+        }
+        switchWith(choose)
     }
+
+    private fun switchWith(choose: () -> Boolean) = if (choose()) WaitingResult.DONE else WaitingResult.NOT_SWITCHED
 
     /**
      * Gives up the reviews the user was [shown], unless something else waits
      * by now. If the batch is no longer at hand, this happens when the watch
-     * resends it. Returns whether they were given up.
+     * resends it. Anything but [WaitingResult.DONE] leaves the reviews as they were.
      */
-    suspend fun discardWaiting(shown: Waiting, choose: () -> Boolean = { true }): Boolean = replayLock.withLock {
-        val s = prefs.snapshot()
-        if (s.partialBatch == 0 || s.partialDiscarded || waitingOf(s) != shown) {
-            return@withLock false
+    suspend fun discardWaiting(shown: Waiting, choose: () -> Boolean = { true }): WaitingResult = replayLock.withLock {
+        if (waiting() != shown) {
+            return@withLock WaitingResult.CHANGED
         }
         // Verify before changing the selected app. Discard must not drop rows
         // for the newly selected app, and a failed switch leaves reviews intact.
         val batch = heldBatch
         if (batch != null && (batch.batch != shown.batch || digestOf(batch) != shown.digest)) {
-            return@withLock false
+            return@withLock WaitingResult.CHANGED
         }
-        if (!choose()) return@withLock false
+        if (switchWith(choose) != WaitingResult.DONE) {
+            return@withLock WaitingResult.NOT_SWITCHED
+        }
         withContext(NonCancellable) { prefs.discardPartialBatch() }
         _ui.value = _ui.value.copy(replayBlock = null)
         heldBatch?.let { replayToEnd(it) }
-        true
+        WaitingResult.DONE
     }
 
     private fun waitingOf(s: Settings) = Waiting(s.partialBatch, s.partialDigest.orEmpty(), s.partialSource)

@@ -14,6 +14,8 @@ import org.ankiquest.garmanki.data.SyncPrefs
 import org.ankiquest.garmanki.sync.DELETE_TAG
 import org.ankiquest.garmanki.sync.FLAG_TAG
 import org.ankiquest.garmanki.sync.SyncEngine
+import org.ankiquest.garmanki.sync.SyncEngine.WaitingResult
+import org.ankiquest.garmanki.ui.waitingRefusal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -354,12 +356,12 @@ class SyncEngineTest {
         engine.applyAnswers(answers(5))
         val shown = engine.waitingForSelected()!!
         // The app still does not respond: nothing is lost and the question stays.
-        assertEquals(false, engine.sendWaiting(shown))
+        assertEquals(WaitingResult.NOT_SENT, engine.sendWaiting(shown))
         assertNotNull(engine.waitingForSelected())
         assertTrue(ciq.sent.isEmpty())
 
         anki.answersUntilGone = Int.MAX_VALUE
-        assertTrue(engine.sendWaiting(shown))
+        assertEquals(WaitingResult.DONE, engine.sendWaiting(shown))
         assertEquals(listOf("A"), anki.answerSources)
         assertEquals(5, ciq.sent.single()["batch"])
         assertNull(engine.waitingForSelected())
@@ -376,7 +378,7 @@ class SyncEngineTest {
 
         anki.source = "B"
         anki.answersUntilGone = Int.MAX_VALUE
-        assertTrue(engine.discardWaiting(shown))
+        assertEquals(WaitingResult.DONE, engine.discardWaiting(shown))
 
         assertTrue(anki.answered.isEmpty())
         assertTrue(anki.tags.isEmpty())
@@ -408,7 +410,7 @@ class SyncEngineTest {
         assertTrue(anki.answered.isEmpty())
 
         val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
-        assertTrue(restarted.discardWaiting(restarted.waiting()!!))
+        assertEquals(WaitingResult.DONE, restarted.discardWaiting(restarted.waiting()!!))
         assertTrue(ciq.sent.isEmpty())
         restarted.applyAnswers(mixed)
 
@@ -425,7 +427,7 @@ class SyncEngineTest {
         val engine = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
         engine.applyAnswers(answers(5))
         assertNull(engine.waitingForSelected())
-        assertTrue(engine.discardWaiting(engine.waiting()!!))
+        assertEquals(WaitingResult.DONE, engine.discardWaiting(engine.waiting()!!))
 
         engine.applyAnswers(answers(6))
 
@@ -448,7 +450,7 @@ class SyncEngineTest {
         engine.applyAnswers(mixed(listOf("300:1", "300", 1, 2, 4000, 0)))
         assertTrue(anki.answered.isEmpty())
 
-        assertTrue(engine.discardWaiting(engine.waiting()!!))
+        assertEquals(WaitingResult.DONE, engine.discardWaiting(engine.waiting()!!))
 
         assertEquals(listOf(Triple(300L, 1, 2)), anki.answered)
         assertEquals(listOf("B"), anki.answerSources)
@@ -466,14 +468,14 @@ class SyncEngineTest {
         val engine = SyncEngine(anki, ciq, FakePrefs(), this, clock = { 1_000_000L })
         engine.applyAnswers(mixed(listOf(CID_300_C, "300", 0, 2, 4000, 0)))
 
-        assertTrue(engine.discardWaiting(engine.waiting()!!))
+        assertEquals(WaitingResult.DONE, engine.discardWaiting(engine.waiting()!!))
 
         assertTrue(ciq.sent.isEmpty())
         assertEquals(SyncEngine.ReplayBlock.WaitingFor("App C"), engine.ui.value.replayBlock)
         assertEquals("C", engine.waiting()!!.source)
 
         anki.source = "C"
-        assertTrue(engine.sendWaiting(engine.waiting()!!))
+        assertEquals(WaitingResult.DONE, engine.sendWaiting(engine.waiting()!!))
         assertEquals(listOf("C"), anki.answerSources)
         assertEquals(5, ciq.sent.single()["batch"])
     }
@@ -495,14 +497,14 @@ class SyncEngineTest {
             first.applyAnswers(replacement)
             val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
             for (engine in listOf(first, restarted)) {
-                assertEquals(false, engine.discardWaiting(shown))
+                assertEquals(WaitingResult.CHANGED, engine.discardWaiting(shown))
                 assertNotNull(engine.waiting())
             }
         }
         assertTrue(ciq.sent.isEmpty())
 
         anki.source = "A"
-        assertTrue(first.sendWaiting(first.waiting()!!))
+        assertEquals(WaitingResult.DONE, first.sendWaiting(first.waiting()!!))
         assertEquals(listOf(Triple(200L, 0, 1)), anki.answered)
     }
 
@@ -515,7 +517,7 @@ class SyncEngineTest {
         first.applyAnswers(answers(5))
         // The phone restarted, so the discard waits for the watch to resend the batch.
         val restarted = SyncEngine(anki, ciq, prefs, this, clock = { 1_000_000L })
-        assertTrue(restarted.discardWaiting(restarted.waiting()!!))
+        assertEquals(WaitingResult.DONE, restarted.discardWaiting(restarted.waiting()!!))
 
         restarted.applyAnswers(
             WatchMessage.Answers(5, ans = listOf(listOf(CID_200, "200", 0, 1, 4000, 0)), act = emptyList()),
@@ -725,7 +727,7 @@ class SyncEngineTest {
 
         engine.applyAnswers(answers(6))
         anki.answersUntilGone = Int.MAX_VALUE
-        assertEquals(false, engine.sendWaiting(shown))
+        assertEquals(WaitingResult.CHANGED, engine.sendWaiting(shown))
         assertTrue(anki.answered.isEmpty())
         assertEquals(6, engine.waiting()!!.batch)
     }
@@ -743,7 +745,7 @@ class SyncEngineTest {
         val shown = engine.waitingForSelected()!!
         engine.applyAnswers(WatchMessage.Answers(6, listOf(listOf(CID_300_C, "300", 0, 3, 4000, 0)), emptyList()))
         assertEquals("C", engine.waiting()!!.source)
-        assertEquals(false, engine.sendWaiting(shown))
+        assertEquals(WaitingResult.CHANGED, engine.sendWaiting(shown))
         assertTrue(ciq.sent.isEmpty())
     }
 
@@ -757,7 +759,7 @@ class SyncEngineTest {
         engine.applyAnswers(WatchMessage.Answers(5, listOf(listOf(CID_200, "200", 0, 1, 4000, 0)), emptyList()))
         anki.answersUntilGone = Int.MAX_VALUE
 
-        assertEquals(false, engine.sendWaiting(shown))
+        assertEquals(WaitingResult.CHANGED, engine.sendWaiting(shown))
         assertTrue(anki.answered.isEmpty())
         assertEquals(5, engine.waiting()!!.batch)
     }
@@ -770,9 +772,9 @@ class SyncEngineTest {
         SyncEngine(anki, ciq, prefs, this).applyAnswers(answers(5))
         val engine = SyncEngine(anki, ciq, prefs, this)
         val shown = engine.waiting()!!
-        assertTrue(engine.discardWaiting(shown))
+        assertEquals(WaitingResult.DONE, engine.discardWaiting(shown))
 
-        assertEquals(false, engine.discardWaiting(shown))
+        assertEquals(WaitingResult.CHANGED, engine.discardWaiting(shown))
         assertTrue(ciq.sent.isEmpty())
     }
 
@@ -785,8 +787,8 @@ class SyncEngineTest {
         val shown = engine.waitingForSelected()!!
         engine.applyAnswers(answers(6))
         var choices = 0
-        assertEquals(false, engine.sendWaiting(shown) { choices++; true })
-        assertEquals(false, engine.discardWaiting(shown) { choices++; true })
+        assertEquals(WaitingResult.CHANGED, engine.sendWaiting(shown) { choices++; true })
+        assertEquals(WaitingResult.CHANGED, engine.discardWaiting(shown) { choices++; true })
         assertEquals(0, choices)
         assertEquals(6, engine.waiting()!!.batch)
     }
@@ -850,7 +852,7 @@ class SyncEngineTest {
         val engine = SyncEngine(anki, ciq, prefs, this)
         engine.applyAnswers(answers(5))
         val shown = engine.waitingForSelected()!!
-        assertEquals(false, engine.discardWaiting(shown) { false })
+        assertEquals(WaitingResult.NOT_SWITCHED, engine.discardWaiting(shown) { false })
         assertEquals(shown, engine.waiting())
         assertEquals(false, prefs.settings.partialDiscarded)
         assertTrue(ciq.sent.isEmpty())
@@ -863,10 +865,10 @@ class SyncEngineTest {
         engine.applyAnswers(answers(5))
         val shown = engine.waitingForSelected()!!
         var choices = 0
-        assertEquals(false, engine.sendWaiting(shown) { choices++; true })
+        assertEquals(WaitingResult.NOT_SENT, engine.sendWaiting(shown) { choices++; true })
         assertEquals(0, choices)
         anki.answersUntilGone = Int.MAX_VALUE
-        assertTrue(engine.sendWaiting(shown) {
+        assertEquals(WaitingResult.DONE, engine.sendWaiting(shown) {
             assertEquals(listOf("A"), anki.answerSources)
             choices++
             anki.source = "B"
@@ -874,5 +876,40 @@ class SyncEngineTest {
         })
         assertEquals(1, choices)
         assertEquals("B", anki.source)
+    }
+
+    @Test
+    fun `after a restart a send says the app has not taken the reviews`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val prefs = FakePrefs()
+        SyncEngine(anki, FakeCiq(), prefs, this).applyAnswers(answers(5))
+        val restarted = SyncEngine(anki, FakeCiq(), prefs, this)
+        val shown = restarted.waitingForSelected()!!
+        var choices = 0
+
+        assertEquals(WaitingResult.NOT_SENT, restarted.sendWaiting(shown) { choices++; true })
+        assertEquals(0, choices)
+        assertEquals(shown, restarted.waiting())
+    }
+
+    @Test
+    fun `reviews are sent even if the switch then fails`() = runTest {
+        val anki = FakeAnki().apply { answersUntilGone = 0 }
+        val engine = SyncEngine(anki, FakeCiq(), FakePrefs(), this)
+        engine.applyAnswers(answers(5))
+        val shown = engine.waitingForSelected()!!
+        anki.answersUntilGone = Int.MAX_VALUE
+
+        assertEquals(WaitingResult.NOT_SWITCHED, engine.sendWaiting(shown) { false })
+        assertEquals(1, anki.answered.size)
+        assertNull(engine.waiting())
+    }
+
+    @Test
+    fun `each refusal has its own message`() {
+        assertNull(waitingRefusal(WaitingResult.DONE))
+        assertEquals(R.string.waiting_not_sent, waitingRefusal(WaitingResult.NOT_SENT))
+        assertEquals(R.string.waiting_changed, waitingRefusal(WaitingResult.CHANGED))
+        assertEquals(R.string.waiting_not_switched, waitingRefusal(WaitingResult.NOT_SWITCHED))
     }
 }

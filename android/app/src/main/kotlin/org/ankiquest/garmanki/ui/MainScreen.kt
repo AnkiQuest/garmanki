@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
@@ -83,7 +84,9 @@ import org.ankiquest.garmanki.ciq.WatchDevice
 import org.ankiquest.garmanki.data.Settings
 import org.ankiquest.garmanki.data.SettingsStore
 import org.ankiquest.garmanki.data.Stats
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val ROUTE_HOME = "home"
 private const val ROUTE_DECKS = "decks"
@@ -149,7 +152,13 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             }
         }
     }
-    val notSent = stringResource(R.string.waiting_not_sent, ankiLabel)
+    // Says why the reviews still wait, naming the app they wait for or the one picked instead.
+    val tell: (SyncEngine.WaitingResult, FlashcardApp?) -> Unit = { result, choice ->
+        waitingRefusal(result)?.let { refusal ->
+            val label = if (result == SyncEngine.WaitingResult.NOT_SWITCHED && choice != null) app.anki.label(choice) else ankiLabel
+            Toast.makeText(context, context.getString(refusal, label), Toast.LENGTH_LONG).show()
+        }
+    }
     when (val asked = question) {
         null -> Unit
         is WaitingQuestion.Switch -> WaitingDialog(
@@ -158,18 +167,14 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             onKeep = {
                 question = null
                 scope.launch {
-                    if (!app.engine.sendWaiting(asked.waiting) { choose(asked.choice) }) {
-                        Toast.makeText(context, notSent, Toast.LENGTH_LONG).show()
-                    }
+                    tell(app.engine.sendWaiting(asked.waiting) { choose(asked.choice) }, asked.choice)
                 }
             },
             onDiscard = {
                 question = null
                 scope.launch {
                     // Verify the exact confirmation before choosing another app.
-                    if (!app.engine.discardWaiting(asked.waiting) { choose(asked.choice) }) {
-                        Toast.makeText(context, notSent, Toast.LENGTH_LONG).show()
-                    }
+                    tell(app.engine.discardWaiting(asked.waiting) { choose(asked.choice) }, asked.choice)
                 }
             },
             onDismiss = { question = null },
@@ -180,7 +185,10 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             onKeep = { question = null },
             onDiscard = {
                 question = null
-                app.appScope.launch { app.engine.discardWaiting(asked.waiting) }
+                app.appScope.launch {
+                    val result = app.engine.discardWaiting(asked.waiting)
+                    withContext(Dispatchers.Main) { tell(result, null) }
+                }
             },
             onDismiss = { question = null },
         )
@@ -267,6 +275,15 @@ private fun HomeScreen(app: App, navController: NavHostController) {
             }
         }
     }
+}
+
+/** The message for a send or discard that did not happen; null if it did. */
+@StringRes
+internal fun waitingRefusal(result: SyncEngine.WaitingResult): Int? = when (result) {
+    SyncEngine.WaitingResult.DONE -> null
+    SyncEngine.WaitingResult.NOT_SENT -> R.string.waiting_not_sent
+    SyncEngine.WaitingResult.CHANGED -> R.string.waiting_not_sent
+    SyncEngine.WaitingResult.NOT_SWITCHED -> R.string.waiting_not_sent
 }
 
 /** What to ask about reviews that wait for a flashcard app. The answer covers only the [waiting] ones. */
